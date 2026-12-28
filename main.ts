@@ -5,7 +5,7 @@
 
 import { Extension } from '@codemirror/state'
 import {
-	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, TFile, TFolder, WorkspaceLeaf, normalizePath,
+	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, TFile, TFolder, WorkspaceLeaf, normalizePath, requireApiVersion,
 } from 'obsidian'
 import {
 	analyser, aDesMarqueurs, convertir, numeroter, retirerMarqueurs, serialiser, texteBranche, textePropre,
@@ -472,7 +472,11 @@ class OngletReglages extends PluginSettingTab {
 	async setControlValue(key: string, value: unknown): Promise<void> {
 		;(this.plugin.reglages as unknown as Record<string, unknown>)[key] = value
 		await this.plugin.sauver()
-		if (key === 'langue') this.update()
+		if (key === 'langue') {
+			if (requireApiVersion('1.13.0')) {
+				this.update()
+			}
+		}
 	}
 
 	getSettingDefinitions(): SettingDefinitionItem[] {

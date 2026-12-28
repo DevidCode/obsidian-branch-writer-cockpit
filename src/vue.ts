@@ -517,7 +517,7 @@ export class VueBranches extends TextFileView {
 	private raccourcis() {
 		const s = this.scope!
 		const horsEdition = (geste: () => void) => () => {
-			if (this.edition !== null || document.activeElement === this.champRecherche) return true
+			if (this.edition !== null || activeDocument.activeElement === this.champRecherche) return true
 			geste()
 			return false
 		}
@@ -597,7 +597,7 @@ export class VueBranches extends TextFileView {
 		this.zoneActive = zone
 		zone.value = carte.texte
 		const ajuster = () => {
-			zone.setCssProps({ height: 'auto' })
+			zone.setCssProps({ height: '' })
 			zone.setCssProps({ height: `${zone.scrollHeight}px` })
 		}
 		zone.addEventListener('input', () => {
@@ -609,7 +609,7 @@ export class VueBranches extends TextFileView {
 		})
 		zone.addEventListener('blur', () => {
 			window.setTimeout(() => {
-				if (this.edition === carte.id && document.activeElement !== zone) this.finirEdition()
+				if (this.edition === carte.id && activeDocument.activeElement !== zone) this.finirEdition()
 			}, 0)
 		})
 		zone.addEventListener('paste', (e) => { void this.collerImages(e, e.clipboardData?.files, zone, carte) })
@@ -793,7 +793,7 @@ export class VueBranches extends TextFileView {
 		if (!this.barre) return
 		this.barre.setCssProps({ '--eeb-barre-marge': '0px' })
 		if (!this.tactile()) return
-		const nav = document.querySelector<HTMLElement>('.mobile-navbar')
+		const nav = activeDocument.querySelector<HTMLElement>('.mobile-navbar')
 		if (!nav) return
 		const style = getComputedStyle(nav)
 		if (style.display === 'none' || style.visibility === 'hidden') return
