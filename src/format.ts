@@ -214,6 +214,73 @@ export function textePropre(doc: Document): string {
 		.join('\n\n')
 }
 
+/** Le texte propre d'une carte et de toute sa descendance, sans marqueurs. */
+export function texteBranche(carte: Carte): string {
+	return aplatir([carte])
+		.map((c) => c.texte)
+		.filter((t) => t.trim() !== '')
+		.join('\n\n')
+}
+
+export type StatutCarte = 'draft' | 'review' | 'done' | null
+
+const TAGS_STATUT: Record<string, Exclude<StatutCarte, null>> = {
+	draft: 'draft',
+	todo: 'draft',
+	wip: 'draft',
+	brouillon: 'draft',
+	afaire: 'draft',
+	review: 'review',
+	relecture: 'review',
+	edit: 'review',
+	done: 'done',
+	fini: 'done',
+	final: 'done',
+	ready: 'done',
+}
+
+/**
+ * Détecte un statut discret depuis les tags Markdown standards présents dans la carte
+ * (hors blocs de code et code en ligne). Le dernier tag de statut rencontré l'emporte.
+ */
+export function detecterStatut(texte: string): StatutCarte {
+	let statut: StatutCarte = null
+	let cloture: string | null = null
+	const re = /(?:^|[\s(])#([A-Za-zÀ-ÖØ-öø-ÿ0-9_-]+)/g
+	for (const ligne of lignes(texte)) {
+		const suiv = basculerCloture(ligne, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			continue
+		}
+		if (cloture !== null) continue
+		const sansCode = ligne.replace(/`[^`]*`/g, ' ')
+		re.lastIndex = 0
+		let m: RegExpExecArray | null
+		while ((m = re.exec(sansCode)) !== null) {
+			const tag = m[1].toLowerCase()
+			if (tag in TAGS_STATUT) statut = TAGS_STATUT[tag]
+		}
+	}
+	return statut
+}
+
+/** Retourne le numéro de ligne (base 0) du marqueur `<!--section: X.Y-->` hors blocs de code. */
+export function ligneDeSection(texte: string, numero: string): number | null {
+	let cloture: string | null = null
+	const toutes = lignes(texte)
+	for (let i = 0; i < toutes.length; i++) {
+		const l = toutes[i]
+		const suiv = basculerCloture(l, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			continue
+		}
+		if (cloture === null && estMarqueur(l) === numero) return i
+	}
+	return null
+}
+
 /** Compte les mots d'un extrait Markdown (ignore la ponctuation isolée). */
 export function compterMots(texte: string): number {
 	const nettoye = texte

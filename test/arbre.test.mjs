@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { analyser, serialiser } from '../.epreuves/format.mjs'
 import {
 	ajouter, supprimer, deplacer, deposer, fusionnerDessous, colonnes, voisine, ancetres, trouver,
-	scinder, rechercher,
+	scinder, rechercher, dupliquer,
 } from '../.epreuves/arbre.mjs'
 
 const SOURCE = `<!--section: 1-->
@@ -134,4 +134,29 @@ test('rechercher et pliage de branche filtrent les colonnes', () => {
 	assert.equal(voisine(doc, a2, 'droite', pliees), null)
 	const hits = rechercher(doc, 'a2')
 	assert.equal(hits.length, 2)
+})
+
+test('dupliquer clone une carte et toute sa branche juste dessous', () => {
+	const doc = analyser(SOURCE)
+	const a2 = parTexte(doc, 'A2')
+	const copieId = dupliquer(doc, a2)
+	assert.ok(copieId !== null && copieId !== a2)
+	assert.equal(forme(doc), '1 A\n1.1 A1\n1.2 A2\n1.2.1 A2a\n1.3 A2\n1.3.1 A2a\n2 B\n2.1 B1')
+	// Modifier la copie ne modifie pas l'originale
+	trouver(doc, copieId).carte.enfants[0].texte = 'A2a-bis'
+	assert.equal(trouver(doc, a2).carte.enfants[0].texte, 'A2a')
+})
+
+test('mode focus (hoist) isole une branche en colonne 1 et borne la navigation', () => {
+	const doc = analyser(SOURCE)
+	const a2 = parTexte(doc, 'A2')
+	const a2a = parTexte(doc, 'A2a')
+	const cols = colonnes(doc, undefined, a2)
+	assert.equal(cols.length, 2)
+	assert.deepEqual(cols[0][0].cartes.map((c) => c.texte), ['A2'])
+	assert.deepEqual(cols[1][0].cartes.map((c) => c.texte), ['A2a'])
+	// En focus sur A2, flèche gauche ne sort pas au-dessus de A2
+	assert.equal(voisine(doc, a2, 'gauche', undefined, a2), null)
+	assert.equal(voisine(doc, a2, 'droite', undefined, a2), a2a)
+	assert.equal(voisine(doc, a2a, 'gauche', undefined, a2), a2)
 })

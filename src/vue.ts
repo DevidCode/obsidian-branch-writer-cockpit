@@ -5,14 +5,15 @@
 // branche, compteur de mots, boutons discrets + sur bureau et barre tactile 48 px.
 
 import {
-	CachedMetadata, MarkdownRenderer, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, setIcon,
+	CachedMetadata, MarkdownRenderer, MarkdownView, Menu, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, setIcon,
 } from 'obsidian'
 import { confirmer } from './confirmer'
 import {
-	Carte, Document, analyser, aplatir, compterMots, numeroter, reprendreEdition, serialiser,
+	Carte, Document, analyser, aplatir, compterMots, detecterStatut, ligneDeSection, numeroter, reprendreEdition,
+	serialiser, texteBranche,
 } from './format'
 import {
-	Depot, OuCreer, Sens, ajouter, ancetres, colonnes, deplacer, deposer, descendants, fusionnerDessous,
+	Depot, OuCreer, Sens, ajouter, ancetres, colonnes, deplacer, deposer, descendants, dupliquer, fusionnerDessous,
 	rechercher, scinder, supprimer, trouver, voisine,
 } from './arbre'
 import type BranchWriterCockpit from '../main'
@@ -30,6 +31,7 @@ export class VueBranches extends TextFileView {
 	private refaire: string[] = []
 	private rendus = new Map<number, { texte: string; el: HTMLElement }>()
 	private pliees = new Set<number>()
+	private focusId: number | null = null
 	private rechercheOuverte = false
 	private requete = ''
 	private resultatsRecherche: number[] = []
@@ -186,6 +188,20 @@ export class VueBranches extends TextFileView {
 		for (const anc of ancetres(this.doc, id)) {
 			this.pliees.delete(anc.id)
 		}
+		if (this.focusId !== null && id !== this.focusId) {
+			const placeFocus = trouver(this.doc, this.focusId)
+			if (!placeFocus || !descendants(placeFocus.carte).some((d) => d.id === id)) {
+				this.focusId = null
+			}
+		}
+	}
+
+	carteActive(): Carte | null {
+		return this.actif !== null ? trouver(this.doc, this.actif)?.carte ?? null : null
+	}
+
+	documentActuel(): Document {
+		return this.doc
 	}
 
 	private brancherRaccourcis() {
@@ -223,6 +239,7 @@ export class VueBranches extends TextFileView {
 			return
 		}
 		const numero = this.actif !== null ? this.numeroDe(this.actif) : null
+		const numeroFocus = this.focusId !== null ? this.numeroDe(this.focusId) : null
 		const plieesNumeros = new Set<string>()
 		for (const pid of this.pliees) {
 			const n = this.numeroDe(pid)
@@ -239,6 +256,9 @@ export class VueBranches extends TextFileView {
 		if (clear) {
 			this.annuler = []
 			this.refaire = []
+			this.focusId = null
+		} else {
+			this.focusId = (numeroFocus && cartes.find((c) => c.numero === numeroFocus)?.id) || null
 		}
 		this.actif = (numero && cartes.find((c) => c.numero === numero)?.id) || cartes[0]?.id || null
 		this.edition = null
@@ -260,6 +280,7 @@ export class VueBranches extends TextFileView {
 		this.zoneActive = null
 		this.rendus.clear()
 		this.pliees.clear()
+		this.focusId = null
 	}
 
 	recharger(contenu: string) {
@@ -313,10 +334,13 @@ export class VueBranches extends TextFileView {
 		if (etat === undefined) return
 		vers.push(this.getViewData())
 		const numero = this.actif !== null ? this.numeroDe(this.actif) : null
+		const numeroFocus = this.focusId !== null ? this.numeroDe(this.focusId) : null
 		this.doc = analyser(etat)
 		numeroter(this.doc)
 		this.rendus.clear()
-		this.actif = aplatir(this.doc.racines).find((c) => c.numero === numero)?.id ?? this.doc.racines[0]?.id ?? null
+		const toutes = aplatir(this.doc.racines)
+		this.focusId = (numeroFocus && toutes.find((c) => c.numero === numeroFocus)?.id) || null
+		this.actif = toutes.find((c) => c.numero === numero)?.id ?? this.doc.racines[0]?.id ?? null
 		this.modifie()
 		this.dessiner()
 	}
@@ -392,43 +416,87 @@ export class VueBranches extends TextFileView {
 		this.dessiner()
 	}
 
+	basculerFocus(id?: number) {
+		const cible = id ?? this.actif
+		if (cible === null) {
+			this.quitterFocus()
+			return
+		}
+		if (this.focusId === cible) {
+			this.quitterFocus()
+			return
+		}
+		this.finirEdition()
+		if (!trouver(this.doc, cible)) return
+		this.pliees.delete(cible)
+		this.focusId = cible
+		this.actif = cible
+		this.dessiner()
+	}
+
+	quitterFocus() {
+		if (this.focusId === null) return
+		this.focusId = null
+		this.dessiner()
+	}
+
+	dupliquerCarteActive(id?: number) {
+		const cible = id ?? this.actif
+		if (cible === null) return
+		this.finirEdition()
+		this.memoriser()
+		const nouveauId = dupliquer(this.doc, cible)
+		if (nouveauId === null) {
+			this.annuler.pop()
+			return
+		}
+		if (this.focusId === cible) this.focusId = null
+		this.actif = nouveauId
+		this.modifie()
+		this.dessiner()
+	}
+
 	private naviguer(sens: Sens) {
 		if (this.actif === null) {
-			this.actif = this.doc.racines[0]?.id ?? null
+			this.actif = this.focusId ?? this.doc.racines[0]?.id ?? null
 		} else {
-			const id = voisine(this.doc, this.actif, sens, this.pliees)
+			const id = voisine(this.doc, this.actif, sens, this.pliees, this.focusId)
 			if (id === null) return
 			this.actif = id
 		}
 		this.dessiner()
 	}
 
-	private async effacer() {
-		if (this.actif === null) return
+	private async effacer(cibleId?: number) {
+		const id = cibleId ?? this.actif
+		if (id === null) return
 		this.finirEdition()
-		const id = this.actif
 		const place = trouver(this.doc, id)
 		if (!place) return
 		const t = this.plugin.t()
 		const n = descendants(place.carte).length
 		if (n > 0 && !(await confirmer(this.app, t.confirmDelete(n), t.btnDelete, t.btnCancel))) return
-		if (this.actif !== id) return
 		this.memoriser()
+		if (this.focusId !== null && (this.focusId === id || descendants(place.carte).some((d) => d.id === this.focusId))) {
+			this.focusId = null
+		}
 		this.pliees.delete(id)
-		this.actif = supprimer(this.doc, this.actif)
+		this.actif = supprimer(this.doc, id)
 		this.modifie()
 		this.dessiner()
 		this.ecran.focus()
 	}
 
-	private fusionner() {
-		if (this.actif === null) return
+	private fusionner(cibleId?: number) {
+		const id = cibleId ?? this.actif
+		if (id === null) return
 		this.finirEdition()
 		const avant = this.getViewData()
-		if (!fusionnerDessous(this.doc, this.actif)) return
+		if (!fusionnerDessous(this.doc, id)) return
 		this.annuler.push(avant)
 		this.refaire = []
-		this.rendus.delete(this.actif)
+		this.rendus.delete(id)
+		this.actif = id
 		this.modifie()
 		this.dessiner()
 	}
@@ -487,6 +555,8 @@ export class VueBranches extends TextFileView {
 			return false
 		})
 		s.register(['Mod', 'Shift'], 'C', horsEdition(() => this.basculerPliage()))
+		s.register(['Mod', 'Shift'], 'H', horsEdition(() => this.basculerFocus()))
+		s.register(['Mod'], 'd', horsEdition(() => this.dupliquerCarteActive()))
 		s.register([], 'Delete', horsEdition(() => { void this.effacer() }))
 		s.register(['Mod'], 'Backspace', horsEdition(() => { void this.effacer() }))
 		s.register(['Mod', 'Shift'], 'J', horsEdition(() => this.fusionner()))
@@ -591,6 +661,9 @@ export class VueBranches extends TextFileView {
 		this.dessinerBarre()
 		numeroter(this.doc)
 
+		const focusPlace = this.focusId !== null ? trouver(this.doc, this.focusId) : null
+		if (this.focusId !== null && !focusPlace) this.focusId = null
+
 		const actif = this.actif !== null ? trouver(this.doc, this.actif) : null
 		const lignee = new Set<number>()
 		if (actif) {
@@ -601,6 +674,7 @@ export class VueBranches extends TextFileView {
 		const matchs = new Set<number>(this.resultatsRecherche)
 
 		this.dessinerFil(actif?.carte ?? null)
+		this.synchroniserEditeurMarkdown(actif?.carte ?? null)
 
 		const defilements = this.ecran.findAll('.eeb-colonne').map((c) => c.scrollTop)
 		const gaucheAvant = this.ecran.scrollLeft
@@ -612,7 +686,7 @@ export class VueBranches extends TextFileView {
 		}
 
 		const reperes: (HTMLElement | null)[] = []
-		colonnes(this.doc, this.pliees).forEach((groupes, i) => {
+		colonnes(this.doc, this.pliees, this.focusId).forEach((groupes, i) => {
 			const col = this.ecran.createDiv({ cls: 'eeb-colonne' })
 			let repere: HTMLElement | null = null
 			for (const groupe of groupes) {
@@ -636,16 +710,20 @@ export class VueBranches extends TextFileView {
 
 		this.ecran.scrollLeft = gaucheAvant
 
+		const profBase = focusPlace ? focusPlace.profondeur : 0
+		const figeeRel = figee !== null ? figee - profBase : null
+
 		window.requestAnimationFrame(() => {
 			const cols = this.ecran.findAll('.eeb-colonne')
 			reperes.forEach((el, i) => {
-				if (!el || i === figee) return
+				if (!el || i === figeeRel) return
 				const col = cols[i]
 				if (!col) return
 				const haut = el.offsetTop - col.clientHeight / 2 + Math.min(el.offsetHeight, col.clientHeight) / 2
 				col.scrollTo({ top: haut, behavior: 'smooth' })
 			})
-			const colActive = actif ? cols[actif.profondeur] : null
+			const idxColActive = actif ? actif.profondeur - profBase : -1
+			const colActive = idxColActive >= 0 ? cols[idxColActive] : null
 			if (colActive && this.etroit) {
 				this.ecran.scrollTo({ left: colActive.offsetLeft, behavior: 'smooth' })
 			} else if (colActive && figee === null) {
@@ -726,10 +804,33 @@ export class VueBranches extends TextFileView {
 		if (recouvre > 0) this.barre.setCssProps({ '--eeb-barre-marge': `${Math.ceil(recouvre) + 6}px` })
 	}
 
+	private synchroniserEditeurMarkdown(carte: Carte | null) {
+		if (!carte || !this.file || !this.plugin.reglages.synchroDefilement) return
+		const numero = carte.numero
+		if (!numero) return
+		for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+			const vue = leaf.view
+			if (!(vue instanceof MarkdownView) || vue.file !== this.file) continue
+			const contenu = vue.editor.getValue()
+			const ligne = ligneDeSection(contenu, numero)
+			if (ligne === null) continue
+			vue.editor.scrollIntoView({ from: { line: ligne, ch: 0 }, to: { line: ligne, ch: 0 } }, true)
+		}
+	}
+
 	private dessinerFil(carte: Carte | null) {
 		this.fil.empty()
 		const t = this.plugin.t()
 		const gauche = this.fil.createDiv({ cls: 'eeb-fil-chemin' })
+		const focusPlace = this.focusId !== null ? trouver(this.doc, this.focusId) : null
+		if (focusPlace) {
+			const pill = gauche.createEl('button', {
+				cls: 'eeb-focus-pill',
+				text: `${t.focusBadge(focusPlace.carte.numero)} ×`,
+				attr: { title: t.focusExit, 'aria-label': t.focusExit },
+			})
+			pill.addEventListener('click', () => this.quitterFocus())
+		}
 		if (carte) {
 			const chemin = [...ancetres(this.doc, carte.id), carte]
 			chemin.forEach((c, i) => {
@@ -738,6 +839,10 @@ export class VueBranches extends TextFileView {
 				const lien = gauche.createSpan({ cls: 'eeb-fil-etape', text: titre.length > 36 ? titre.slice(0, 35) + '…' : titre })
 				lien.addEventListener('click', () => {
 					this.finirEdition()
+					if (this.focusId !== null && c.id !== this.focusId) {
+						const fp = trouver(this.doc, this.focusId)
+						if (fp && !descendants(fp.carte).some((d) => d.id === c.id)) this.focusId = null
+					}
 					this.actif = c.id
 					this.dessiner()
 				})
@@ -775,6 +880,10 @@ export class VueBranches extends TextFileView {
 		if (carte.enfants.length) el.addClass('eeb-a-des-filles')
 		if (estPliee) el.addClass('eeb-pliee')
 		if (matchs.has(carte.id)) el.addClass('eeb-match')
+		if (this.plugin.reglages.badgesStatut) {
+			const statut = detecterStatut(carte.texte)
+			if (statut) el.addClass(`eeb-statut-${statut}`)
+		}
 
 		if (carte.id === this.edition) {
 			el.addClass('eeb-en-edition')
@@ -839,8 +948,71 @@ export class VueBranches extends TextFileView {
 			this.dessiner(trouver(this.doc, carte.id)?.profondeur ?? null)
 			this.ecran.focus()
 		})
+		el.addEventListener('contextmenu', (e) => {
+			if (carte.id === this.edition) return
+			e.preventDefault()
+			this.ouvrirMenuContextuel(e, carte)
+		})
 		this.glisserDeposer(el, carte)
 		return el
+	}
+
+	private ouvrirMenuContextuel(e: MouseEvent, carte: Carte) {
+		const t = this.plugin.t()
+		const place = trouver(this.doc, carte.id)
+		const menu = new Menu()
+		const estFocus = this.focusId === carte.id
+		const estPliee = this.pliees.has(carte.id)
+		const aSuivante = !!place && place.index < place.freres.length - 1
+
+		menu.addItem((item) => item.setTitle(t.menuEdit).setIcon('pencil')
+			.onClick(() => this.editer(carte.id)))
+		menu.addSeparator()
+		menu.addItem((item) => item.setTitle(t.menuAddBelow).setIcon('arrow-down-to-line')
+			.onClick(() => this.creer('dessous', carte.id)))
+		menu.addItem((item) => item.setTitle(t.menuAddAbove).setIcon('arrow-up-to-line')
+			.onClick(() => this.creer('dessus', carte.id)))
+		menu.addItem((item) => item.setTitle(t.menuAddChild).setIcon('corner-down-right')
+			.onClick(() => this.creer('enfant', carte.id)))
+		menu.addSeparator()
+		menu.addItem((item) => item.setTitle(t.menuDuplicate).setIcon('copy-plus')
+			.onClick(() => this.dupliquerCarteActive(carte.id)))
+		menu.addItem((item) => item.setTitle(t.menuSplit).setIcon('scissors')
+			.onClick(() => { this.actif = carte.id; this.scinderCarteActive() }))
+		if (aSuivante) {
+			menu.addItem((item) => item.setTitle(t.menuMerge).setIcon('merge')
+				.onClick(() => this.fusionner(carte.id)))
+		}
+		menu.addSeparator()
+		menu.addItem((item) => item
+			.setTitle(estFocus ? t.menuExitFocus : t.menuFocus)
+			.setIcon(estFocus ? 'minimize-2' : 'crosshair')
+			.onClick(() => this.basculerFocus(carte.id)))
+		if (carte.enfants.length > 0) {
+			menu.addItem((item) => item
+				.setTitle(estPliee ? t.menuExpand : t.menuCollapse)
+				.setIcon(estPliee ? 'chevrons-up-down' : 'chevrons-down-up')
+				.onClick(() => this.basculerPliage(carte.id)))
+		}
+		menu.addSeparator()
+		menu.addItem((item) => item.setTitle(t.menuCopyBranch).setIcon('clipboard-copy')
+			.onClick(() => {
+				void navigator.clipboard.writeText(texteBranche(carte))
+				new Notice(t.noticeBranchCopied)
+			}))
+		if (this.file) {
+			const file = this.file
+			menu.addItem((item) => item.setTitle(t.menuExportBranch).setIcon('file-output')
+				.onClick(() => {
+					const titre = carte.texte.split('\n')[0].replace(/^#+\s*/, '').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 48)
+					void this.plugin.exporterNotePropre(file, texteBranche(carte), titre || `section-${carte.numero}`)
+				}))
+		}
+		menu.addSeparator()
+		menu.addItem((item) => item.setTitle(t.menuDelete).setIcon('trash-2')
+			.onClick(() => { void this.effacer(carte.id) }))
+
+		menu.showAtMouseEvent(e)
 	}
 
 	private rendu(carte: Carte): HTMLElement {

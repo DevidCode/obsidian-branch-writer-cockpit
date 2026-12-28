@@ -7,7 +7,9 @@ import { Extension } from '@codemirror/state'
 import {
 	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, WorkspaceLeaf, normalizePath,
 } from 'obsidian'
-import { analyser, aDesMarqueurs, convertir, numeroter, retirerMarqueurs, serialiser, textePropre } from './src/format'
+import {
+	analyser, aDesMarqueurs, convertir, numeroter, retirerMarqueurs, serialiser, texteBranche, textePropre,
+} from './src/format'
 import { confirmer } from './src/confirmer'
 import { LangSetting, ResolvedLang, Strings, getStrings, resolveLanguage } from './src/i18n'
 import { masquerMarqueurs } from './src/masque'
@@ -21,6 +23,8 @@ interface Reglages {
 	afficherCompteurMots: boolean
 	masquerMarqueurs: boolean
 	ouvertureAuto: boolean
+	synchroDefilement: boolean
+	badgesStatut: boolean
 	modeTactile: 'auto' | 'toujours' | 'jamais'
 	showReleaseNotes: boolean
 	lastSeenVersion: string
@@ -33,6 +37,8 @@ const DEFAUT: Reglages = {
 	afficherCompteurMots: true,
 	masquerMarqueurs: true,
 	ouvertureAuto: true,
+	synchroDefilement: true,
+	badgesStatut: true,
 	modeTactile: 'auto',
 	showReleaseNotes: true,
 	lastSeenVersion: '',
@@ -254,6 +260,55 @@ export default class BranchWriterCockpit extends Plugin {
 		})
 
 		this.addCommand({
+			id: 'toggle-focus',
+			name: t.cmdToggleFocus,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				if (verifier) return !!vue
+				if (vue) vue.basculerFocus()
+			},
+		})
+
+		this.addCommand({
+			id: 'duplicate-card',
+			name: t.cmdDuplicate,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				if (verifier) return !!vue
+				if (vue) vue.dupliquerCarteActive()
+			},
+		})
+
+		this.addCommand({
+			id: 'export-clean-note',
+			name: t.cmdExportClean,
+			checkCallback: (verifier) => {
+				const file = this.app.workspace.getActiveFile()
+				const possible = !!file && estNoteEnBranches(this.app, file)
+				if (verifier) return possible
+				if (file && possible) {
+					void this.app.vault.read(file).then((contenu) =>
+						this.exporterNotePropre(file, textePropre(analyser(contenu)), 'clean'))
+				}
+			},
+		})
+
+		this.addCommand({
+			id: 'export-branch-note',
+			name: t.cmdExportBranch,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				const carte = vue?.carteActive()
+				const possible = !!vue?.file && !!carte
+				if (verifier) return possible
+				if (vue?.file && carte) {
+					const titre = carte.texte.split('\n')[0].replace(/^#+\s*/, '').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 48)
+					void this.exporterNotePropre(vue.file, texteBranche(carte), titre || `section-${carte.numero}`)
+				}
+			},
+		})
+
+		this.addCommand({
 			id: 'copy-clean-text',
 			name: t.cmdCopyClean,
 			checkCallback: (verifier) => {
@@ -307,6 +362,18 @@ export default class BranchWriterCockpit extends Plugin {
 		const doc = analyser(await this.app.vault.read(file))
 		await navigator.clipboard.writeText(textePropre(doc))
 		new Notice(this.t().noticeCopied)
+	}
+
+	async exporterNotePropre(source: TFile, contenu: string, suffixe = 'clean') {
+		const dossier = source.parent?.path && source.parent.path !== '/' ? source.parent.path : ''
+		const base = `${source.basename} - ${suffixe}`
+		let chemin = normalizePath(dossier ? `${dossier}/${base}.md` : `${base}.md`)
+		for (let i = 1; this.app.vault.getAbstractFileByPath(chemin); i++) {
+			chemin = normalizePath(dossier ? `${dossier}/${base} ${i}.md` : `${base} ${i}.md`)
+		}
+		const fichier = await this.app.vault.create(chemin, contenu.trimEnd() + '\n')
+		new Notice(this.t().noticeExported(fichier.path))
+		await this.app.workspace.getLeaf('tab').openFile(fichier)
 	}
 
 	private async retirer(file: TFile) {
@@ -431,6 +498,18 @@ class OngletReglages extends PluginSettingTab {
 			.setDesc(t.setAutoOpenDesc)
 			.addToggle((tog) => tog.setValue(r.ouvertureAuto)
 				.onChange(async (v) => { r.ouvertureAuto = v; await this.plugin.sauver() }))
+
+		new Setting(containerEl)
+			.setName(t.setSyncScrollName)
+			.setDesc(t.setSyncScrollDesc)
+			.addToggle((tog) => tog.setValue(r.synchroDefilement)
+				.onChange(async (v) => { r.synchroDefilement = v; await this.plugin.sauver() }))
+
+		new Setting(containerEl)
+			.setName(t.setStatusTagsName)
+			.setDesc(t.setStatusTagsDesc)
+			.addToggle((tog) => tog.setValue(r.badgesStatut)
+				.onChange(async (v) => { r.badgesStatut = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
 			.setName(t.setTouchName)

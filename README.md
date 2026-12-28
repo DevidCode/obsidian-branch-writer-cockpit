@@ -25,13 +25,16 @@ When you are done, your note is already an ordinary Markdown document ready to r
 - **Column-based card tree** with active-lineage spotlight and top breadcrumb navigation.
 - **Mouse-first & keyboard-first**:
   - Discrete **`+` hover buttons** on desktop (add sibling card below or child card to the right).
-  - Full keyboard workflow (`Arrow` keys, `Enter`, `Ctrl/Cmd + Arrows` to create, `Ctrl/Cmd + Alt + Arrows` to move entire branches, `Ctrl/Cmd + Z` undo/redo).
+  - **Native right-click context menu** on every card (Add, Edit, Split, Merge, Duplicate branch, Focus branch, Fold, Copy/Export branch, Delete).
+  - Full keyboard workflow (`Arrow` keys, `Enter`, `Ctrl/Cmd + Arrows` to create, `Ctrl/Cmd + Alt + Arrows` to move entire branches, `Ctrl/Cmd + D` to duplicate, `Ctrl/Cmd + Z` undo/redo).
 - **Long-form writing tools**:
+  - **Branch Focus / Hoist mode** (`Ctrl/Cmd + Shift + H`): isolate any chapter as column 1 and zoom back out in 1 click from the breadcrumb pill.
   - **Split card at cursor** (`Ctrl/Cmd + Shift + S`) & **Merge with card below** (`Ctrl/Cmd + Shift + J`).
-  - **Instant in-tree search** (`Ctrl/Cmd + F`) across all columns with match counter and next/previous jump.
+  - **Instant in-tree search** (`Ctrl/Cmd + F`) across all columns with match counter, auto-unfolding, and next/previous jump.
   - **Branch collapse / expand** (`Ctrl/Cmd + Shift + C` or click the `+N` fold pill) to focus on one section.
   - **Live word counter** in the top bar (active card, active branch, and full document).
-- **Convert any existing note** (`Convert active note to branches` — headings automatically build the tree), **Copy clean text without markers**, or **Revert to plain Markdown** anytime.
+  - **Live scroll sync** with a side-by-side Markdown pane and subtle **status accent bars** from standard tags (`#draft`, `#review`, `#done`).
+- **Convert & export cleanly**: **Convert any existing note** (`Convert active note to branches`), **Export full tree or active branch to a new clean Markdown note**, **Copy clean text**, or **Revert to plain Markdown** anytime.
 - **Paste or drop images** directly into cards (saved using Obsidian's attachment settings).
 - **Auto-detected English / French UI**, customizable column width, optional card numbers, and a concise What's New summary after updates.
 
@@ -47,7 +50,10 @@ When you are done, your note is already an ordinary Markdown document ready to r
 | `Ctrl/Cmd + Shift + S` | Split active card at cursor |
 | `Ctrl/Cmd + Shift + J` | Merge with card below |
 | `Ctrl/Cmd + Shift + C` | Collapse or expand active branch |
+| `Ctrl/Cmd + Shift + H` | Focus / zoom on active branch (hoist) |
+| `Ctrl/Cmd + D` | Duplicate active card and its branch |
 | `Ctrl/Cmd + F` | Search cards across all columns |
+| `Right-click card` | Native context menu (all card & branch actions) |
 | `Delete` / `Ctrl/Cmd + Backspace` | Delete card (confirms if nested cards exist) |
 | `Ctrl/Cmd + Z` / `Shift + Z` | Undo / Redo |
 
@@ -80,8 +86,8 @@ Léger, 100 % local, bilingue (**Français / Anglais**), pensé autant pour l'**
 
 - **Format compatible Lineage sans perte octet pour octet** (`<!--section: 1.2-->`), en ignorant les marqueurs dans les blocs de code.
 - **Pastilles discrètes `§ 1.2` dans l'éditeur Markdown** : vos commentaires de section ne polluent plus la lecture en mode source ni en aperçu en direct.
-- **Outils d'écriture longue** : boutons discrets `+` au survol sur ordinateur, scission d'une carte au curseur (`Ctrl/Cmd + Maj + S`), fusion (`Ctrl/Cmd + Maj + J`), recherche instantanée (`Ctrl/Cmd + F`), pliage de branche (`+N`) et compteur de mots en direct (carte · branche · total).
-- **Synchronisation en direct** avec le fichier Markdown ouvert à droite et recousage sécurisé en cas de modification simultanée sur un autre appareil.
+- **Outils d'écriture longue** : boutons discrets `+` au survol, **menu contextuel clic droit**, **mode Focus / Zoom sur une branche** (`Ctrl/Cmd + Maj + H`), **duplication de branche** (`Ctrl/Cmd + D`), scission au curseur (`Ctrl/Cmd + Maj + S`), fusion (`Ctrl/Cmd + Maj + J`), recherche instantanée (`Ctrl/Cmd + F`), pliage (`+N`), compteur de mots en direct et **barres d'état discrètes** via les tags standards (`#draft`, `#review`, `#done`).
+- **Synchronisation et export** : défilement synchronisé avec le fichier Markdown ouvert à droite, export en 1 clic de la note entière ou d'une branche vers une nouvelle note Markdown propre, et recousage sécurisé en cas de modification simultanée sur un autre appareil.
 - **Vraie ergonomie mobile & tablette** : barre d'outils 48 px sous le pouce, mode Déplacer explicite et navigation par colonnes sur petit écran.
 
 ## Soutien

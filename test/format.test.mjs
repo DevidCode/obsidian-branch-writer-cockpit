@@ -154,3 +154,30 @@ test('compterMots ignore la syntaxe Markdown et la ponctuation isolée', async (
 	assert.equal(compterMots('![img](photo.png) — '), 0)
 	assert.equal(compterMots(''), 0)
 })
+
+test('texteBranche extrait uniquement la carte et ses descendants sans marqueurs', async () => {
+	const { texteBranche } = await import('../.epreuves/format.mjs')
+	const doc = analyser(LINEAGE)
+	const methode = doc.racines[0].enfants[1]
+	const out = texteBranche(methode)
+	assert.ok(out.startsWith('### Method\n\nI can drag and drop'))
+	assert.ok(out.includes('Or I can use shortcuts.'))
+	assert.ok(!out.includes('Outcome'))
+	assert.ok(!out.includes('<!--section'))
+})
+
+test('detecterStatut lit les tags standards hors blocs de code', async () => {
+	const { detecterStatut } = await import('../.epreuves/format.mjs')
+	assert.equal(detecterStatut('Intro #draft'), 'draft')
+	assert.equal(detecterStatut('Chapitre #brouillon puis #relecture'), 'review')
+	assert.equal(detecterStatut('Section terminée #done'), 'done')
+	assert.equal(detecterStatut('Code `#done` et\n```\n#draft\n```\nSans tag'), null)
+})
+
+test('ligneDeSection trouve la ligne exacte du marqueur hors blocs de code', async () => {
+	const { ligneDeSection } = await import('../.epreuves/format.mjs')
+	const src = '<!--section: 1-->\n```md\n<!--section: 2-->\n```\n<!--section: 2-->\nTexte\n'
+	assert.equal(ligneDeSection(src, '1'), 0)
+	assert.equal(ligneDeSection(src, '2'), 4)
+	assert.equal(ligneDeSection(src, '9.9'), null)
+})

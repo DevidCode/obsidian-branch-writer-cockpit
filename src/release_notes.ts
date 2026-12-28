@@ -7,6 +7,48 @@ export interface ReleaseNoteContent {
 }
 
 const NOTES: Record<string, { en: ReleaseNoteContent; fr: ReleaseNoteContent }> = {
+	'1.1.0': {
+		en: {
+			benefits: [
+				'Stay completely focused inside large drafts: zoom into any single chapter or branch so it becomes column 1, without losing your place in the full note.',
+				'Work effortlessly with the mouse or keyboard thanks to a native right-click context menu on every card, one-click branch duplication, and direct export to a clean Markdown note.',
+				'Watch your side-by-side Markdown editor scroll automatically to the card you select, and spot chapter progress at a glance using standard Markdown tags (#draft, #review, #done).',
+			],
+			howTo: [
+				'Right-click any card to access all actions (Add, Edit, Split, Merge, Duplicate branch, Focus branch, Fold, Copy/Export branch, Delete).',
+				'Press Ctrl/Cmd + Shift + H (or choose "Focus on branch" in the context menu) to hoist the active branch; click the Focus badge in the top breadcrumb bar to zoom back out.',
+				'Run "Export clean Markdown note" or "Export active branch to a new note" from the command palette (or right-click menu) to generate a publish-ready file with zero section markers.',
+				'Open the Markdown file to the right to see live scroll synchronization, and add #draft, #review, or #done inside any card to display a subtle color-coded progress bar.',
+			],
+			summary: [
+				'Branch Focus / Hoist mode (Ctrl/Cmd + Shift + H) with one-click breadcrumb exit',
+				'Native right-click context menu on every card + duplicate card/branch (Ctrl/Cmd + D)',
+				'Export full note or active branch to a clean, marker-free Markdown note',
+				'Live scroll synchronization with a side-by-side Markdown editor pane',
+				'Subtle card status accent bars driven by standard Markdown tags (#draft, #review, #done)',
+			],
+		},
+		fr: {
+			benefits: [
+				'Gardez une concentration totale dans les longs textes : zoomez sur un seul chapitre ou une sous-branche pour qu\'elle devienne la colonne 1, sans rien déplacer dans votre note.',
+				'Travaillez aussi facilement à la souris qu\'au clavier grâce au menu contextuel (clic droit) sur chaque carte, à la duplication de branche et à l\'export direct en nouvelle note Markdown propre.',
+				'Suivez instantanément votre position dans l\'éditeur Markdown ouvert à droite grâce au défilement synchronisé, et repérez l\'avancement de chaque carte par ses tags standards (#draft, #review, #done).',
+			],
+			howTo: [
+				'Faites un clic droit sur n\'importe quelle carte pour accéder à toutes les actions (Ajouter, Modifier, Scinder, Fusionner, Dupliquer la branche, Zoomer, Plier, Copier/Exporter la branche, Supprimer).',
+				'Appuyez sur Ctrl/Cmd + Maj + H (ou « Zoomer sur cette branche » au clic droit) pour isoler une branche ; cliquez sur la pastille Focus dans le fil d\'Ariane pour revenir à l\'arbre entier.',
+				'Lancez « Exporter en nouvelle note Markdown propre » ou « Exporter la branche active en nouvelle note » depuis la palette ou le clic droit pour obtenir un fichier prêt à publier sans marqueurs.',
+				'Ouvrez le fichier Markdown à droite pour profiter du défilement synchronisé, et ajoutez #draft (#brouillon), #review (#relecture) ou #done (#fini) dans vos cartes pour afficher leur état en un coup d\'œil.',
+			],
+			summary: [
+				'Mode Focus / Zoom sur une branche (Ctrl/Cmd + Maj + H) avec sortie en 1 clic dans le fil d\'Ariane',
+				'Menu contextuel natif au clic droit sur chaque carte + duplication de carte/branche (Ctrl/Cmd + D)',
+				'Export de toute la note ou de la branche active vers une nouvelle note Markdown sans marqueurs',
+				'Synchronisation automatique du défilement avec l\'éditeur Markdown ouvert à côté',
+				'Indicateur visuel d\'avancement basé sur les tags Markdown standards (#draft, #review, #done)',
+			],
+		},
+	},
 	'1.0.0': {
 		en: {
 			benefits: [

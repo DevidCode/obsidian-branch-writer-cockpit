@@ -26,8 +26,14 @@ export interface Strings {
 	cmdSearch: string
 	cmdSplit: string
 	cmdToggleCollapse: string
+	cmdToggleFocus: string
+	cmdDuplicate: string
+	cmdExportClean: string
+	cmdExportBranch: string
 	noticeConverted: string
 	noticeCopied: string
+	noticeBranchCopied: string
+	noticeExported: (path: string) => string
 	noticeReverted: string
 	noticeConflict: string
 	noticeImagesAdded: (n: number) => string
@@ -42,6 +48,23 @@ export interface Strings {
 	addChildTooltip: string
 	collapseTooltip: (n: number) => string
 	expandTooltip: (n: number) => string
+	focusBadge: (num: string) => string
+	focusExit: string
+	focusRoot: string
+	menuAddBelow: string
+	menuAddAbove: string
+	menuAddChild: string
+	menuEdit: string
+	menuSplit: string
+	menuMerge: string
+	menuDuplicate: string
+	menuFocus: string
+	menuExitFocus: string
+	menuCollapse: string
+	menuExpand: string
+	menuCopyBranch: string
+	menuExportBranch: string
+	menuDelete: string
 	searchPlaceholder: string
 	searchNoMatches: string
 	searchMatches: (cur: number, total: number) => string
@@ -76,6 +99,10 @@ export interface Strings {
 	setHideMarkersDesc: string
 	setAutoOpenName: string
 	setAutoOpenDesc: string
+	setSyncScrollName: string
+	setSyncScrollDesc: string
+	setStatusTagsName: string
+	setStatusTagsDesc: string
 	setTouchName: string
 	setTouchDesc: string
 	setTouchAuto: string
@@ -114,8 +141,14 @@ const EN: Strings = {
 	cmdSearch: 'Search cards in active tree',
 	cmdSplit: 'Split active card at cursor',
 	cmdToggleCollapse: 'Collapse or expand active branch',
+	cmdToggleFocus: 'Focus / zoom on active branch',
+	cmdDuplicate: 'Duplicate active card and its branch',
+	cmdExportClean: 'Export clean Markdown note (full tree)',
+	cmdExportBranch: 'Export active branch to a new Markdown note',
 	noticeConverted: 'Note converted to cards. Text is unchanged; section markers were added.',
 	noticeCopied: 'Clean text copied without section markers.',
+	noticeBranchCopied: 'Branch text copied without section markers.',
+	noticeExported: (path) => `Clean note exported: ${path}`,
 	noticeReverted: 'Note reverted to a standard Markdown file.',
 	noticeConflict: 'The note changed externally while you were editing this card. Your draft was copied to the clipboard.',
 	noticeImagesAdded: (n) => (n > 1 ? `${n} images added` : 'Image added'),
@@ -130,6 +163,23 @@ const EN: Strings = {
 	addChildTooltip: 'Add child card (Ctrl/Cmd + Right)',
 	collapseTooltip: (n) => `Collapse branch (${n} nested)`,
 	expandTooltip: (n) => `Expand branch (+${n} hidden)`,
+	focusBadge: (num) => `Focus § ${num}`,
+	focusExit: 'Exit focus',
+	focusRoot: 'All cards',
+	menuAddBelow: 'Add card below',
+	menuAddAbove: 'Add card above',
+	menuAddChild: 'Add child card',
+	menuEdit: 'Edit card',
+	menuSplit: 'Split card',
+	menuMerge: 'Merge with card below',
+	menuDuplicate: 'Duplicate branch',
+	menuFocus: 'Focus on this branch',
+	menuExitFocus: 'Exit branch focus',
+	menuCollapse: 'Collapse branch',
+	menuExpand: 'Expand branch',
+	menuCopyBranch: 'Copy branch text',
+	menuExportBranch: 'Export branch to new note',
+	menuDelete: 'Delete card',
 	searchPlaceholder: 'Search cards…',
 	searchNoMatches: '0 matches',
 	searchMatches: (cur, total) => `${cur} / ${total}`,
@@ -164,6 +214,10 @@ const EN: Strings = {
 	setHideMarkersDesc: 'Displays each <!--section: 1.2--> marker as a subtle "§ 1.2" chip in Source and Live Preview modes without altering the file.',
 	setAutoOpenName: 'Auto-open branch notes in card view',
 	setAutoOpenDesc: 'Notes with "branch-writing: true" in frontmatter open directly in Branch Writer Cockpit.',
+	setSyncScrollName: 'Sync scroll with side-by-side Markdown pane',
+	setSyncScrollDesc: 'When the same note is open in a Markdown pane next to the cards, selecting a card scrolls the Markdown editor to its section.',
+	setStatusTagsName: 'Show status accent bars from Markdown tags',
+	setStatusTagsDesc: 'Displays a subtle colored bar on cards containing #draft/#todo (amber), #review (blue), or #done (green).',
 	setTouchName: 'Touch mode',
 	setTouchDesc: 'Shows a thumb-friendly bottom toolbar and enables tap-again to edit. Auto enables on mobile, tablets, and touchscreens.',
 	setTouchAuto: 'Auto',
@@ -179,7 +233,8 @@ const EN: Strings = {
 		'Ctrl/Cmd + Alt + Arrow: move card together with its entire branch',
 		'Ctrl/Cmd + Shift + S: split active card at cursor — Ctrl/Cmd + Shift + J: merge with card below',
 		'Ctrl/Cmd + Shift + C: collapse or expand active branch',
-		'Ctrl/Cmd + F: search cards across all columns',
+		'Ctrl/Cmd + Shift + H: focus / zoom on active branch — Ctrl/Cmd + D: duplicate branch',
+		'Ctrl/Cmd + F: search cards across all columns — Right-click any card for full menu',
 		'Delete or Ctrl/Cmd + Backspace: delete card — Ctrl/Cmd + Z / Shift+Z: undo / redo',
 		'Drag card on desktop: top half = before, bottom half = after, right edge = child',
 	],
@@ -218,8 +273,14 @@ const FR: Strings = {
 	cmdSearch: 'Rechercher dans les cartes de l\'arbre actif',
 	cmdSplit: 'Scinder la carte active au curseur',
 	cmdToggleCollapse: 'Plier ou déplier la branche active',
+	cmdToggleFocus: 'Zoomer / sortir du focus sur la branche active',
+	cmdDuplicate: 'Dupliquer la carte active et sa branche',
+	cmdExportClean: 'Exporter en nouvelle note Markdown propre (arbre entier)',
+	cmdExportBranch: 'Exporter la branche active en nouvelle note Markdown',
 	noticeConverted: 'Note découpée en cartes. Le texte n\'a pas changé, seuls des marqueurs ont été ajoutés.',
 	noticeCopied: 'Texte copié sans les marqueurs de section.',
+	noticeBranchCopied: 'Texte de la branche copié sans marqueurs.',
+	noticeExported: (path) => `Note propre exportée : ${path}`,
 	noticeReverted: 'La note est redevenue une note Markdown ordinaire.',
 	noticeConflict: 'La note a changé ailleurs pendant votre écriture. Votre brouillon a été copié dans le presse-papiers.',
 	noticeImagesAdded: (n) => (n > 1 ? `${n} images ajoutées` : 'Image ajoutée'),
@@ -234,6 +295,23 @@ const FR: Strings = {
 	addChildTooltip: 'Ajouter une carte fille (Ctrl/Cmd + Droite)',
 	collapseTooltip: (n) => `Plier la branche (${n} carte(s))`,
 	expandTooltip: (n) => `Déplier la branche (+${n} masquée(s))`,
+	focusBadge: (num) => `Focus § ${num}`,
+	focusExit: 'Quitter le focus',
+	focusRoot: 'Tout l\'arbre',
+	menuAddBelow: 'Ajouter une carte dessous',
+	menuAddAbove: 'Ajouter une carte dessus',
+	menuAddChild: 'Ajouter une carte fille',
+	menuEdit: 'Modifier la carte',
+	menuSplit: 'Scinder la carte',
+	menuMerge: 'Fusionner avec la suivante',
+	menuDuplicate: 'Dupliquer la branche',
+	menuFocus: 'Zoomer sur cette branche',
+	menuExitFocus: 'Quitter le focus de branche',
+	menuCollapse: 'Plier la branche',
+	menuExpand: 'Déplier la branche',
+	menuCopyBranch: 'Copier le texte de la branche',
+	menuExportBranch: 'Exporter la branche en nouvelle note',
+	menuDelete: 'Supprimer la carte',
 	searchPlaceholder: 'Rechercher dans les cartes…',
 	searchNoMatches: '0 résultat',
 	searchMatches: (cur, total) => `${cur} / ${total}`,
@@ -268,6 +346,10 @@ const FR: Strings = {
 	setHideMarkersDesc: 'Remplace chaque <!--section: 1.2--> par une pastille discrète « § 1.2 » en mode source et aperçu en direct, sans modifier le fichier.',
 	setAutoOpenName: 'Ouvrir automatiquement les notes en branches',
 	setAutoOpenDesc: 'Les notes portant « branch-writing: true » dans l\'en-tête s\'ouvrent directement en colonnes.',
+	setSyncScrollName: 'Synchroniser le défilement avec l\'éditeur Markdown à côté',
+	setSyncScrollDesc: 'Si la même note est ouverte dans un volet Markdown à côté, cliquer sur une carte fait défiler l\'éditeur sur sa section.',
+	setStatusTagsName: 'Afficher la barre d\'état via les tags Markdown',
+	setStatusTagsDesc: 'Affiche une fine barre colorée sur les cartes contenant #draft/#brouillon (ambre), #review/#relecture (bleu) ou #done/#fini (vert).',
 	setTouchName: 'Mode tactile',
 	setTouchDesc: 'Affiche la barre d\'outils sous le pouce et permet d\'éditer en retouchant la carte active. « Automatique » s\'active sur mobile, tablette et écran tactile.',
 	setTouchAuto: 'Automatique',
@@ -283,7 +365,8 @@ const FR: Strings = {
 		'Ctrl/Cmd + Alt + Flèche : déplacer la carte avec toute sa branche',
 		'Ctrl/Cmd + Maj + S : scinder la carte au curseur — Ctrl/Cmd + Maj + J : fusionner avec la suivante',
 		'Ctrl/Cmd + Maj + C : plier ou déplier la branche active',
-		'Ctrl/Cmd + F : rechercher dans toutes les colonnes',
+		'Ctrl/Cmd + Maj + H : zoomer sur la branche active — Ctrl/Cmd + D : dupliquer la branche',
+		'Ctrl/Cmd + F : rechercher dans toutes les colonnes — Clic droit sur une carte : menu complet',
 		'Suppr ou Ctrl/Cmd + Retour arrière : supprimer — Ctrl/Cmd + Z / Maj+Z : annuler / rétablir',
 		'Glisser-déposer sur ordinateur : moitié haute = avant, moitié basse = après, bord droit = fille',
 	],

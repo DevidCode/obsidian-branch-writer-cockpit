@@ -50,6 +50,40 @@
 }
 .eeb-stats-sep { opacity: 0.45; }
 
+/* Focus / hoist pill in breadcrumb bar */
+.eeb-focus-pill {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 8px !important;
+	height: 22px !important;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent) !important;
+	background: color-mix(in srgb, var(--interactive-accent) 14%, transparent) !important;
+	color: var(--interactive-accent) !important;
+	font-size: 11px;
+	font-weight: 600;
+	cursor: pointer;
+	box-shadow: none !important;
+	margin-right: 4px;
+}
+.eeb-focus-pill:hover {
+	background: var(--interactive-accent) !important;
+	color: var(--text-on-accent) !important;
+}
+
+/* Subtle left-border status accent from standard Markdown tags */
+.eeb-carte.eeb-statut-draft {
+	border-left: 3px solid var(--color-orange, #e09145);
+}
+.eeb-carte.eeb-statut-review {
+	border-left: 3px solid var(--color-blue, #2faee0);
+}
+.eeb-carte.eeb-statut-done {
+	border-left: 3px solid var(--color-green, #3fb950);
+}
+
 /* In-tree search bar */
 .eeb-recherche {
 	flex: none;

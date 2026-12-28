@@ -85,6 +85,25 @@ export function scinder(doc: Document, id: number, pos: number): number | null {
 	return neuve.id
 }
 
+/**
+ * Duplique une carte et toute sa descendance juste dessous elle.
+ * Rend l'identifiant de la nouvelle carte racine clonée (ou null).
+ */
+export function dupliquer(doc: Document, id: number): number | null {
+	const place = trouver(doc, id)
+	if (!place) return null
+	const cloner = (source: Carte): Carte => {
+		const copie = carteNeuve(source.texte)
+		copie.avant = source.avant
+		copie.apres = source.apres || (doc.eol + doc.eol)
+		copie.enfants = source.enfants.map(cloner)
+		return copie
+	}
+	const clone = cloner(place.carte)
+	place.freres.splice(place.index + 1, 0, clone)
+	return clone.id
+}
+
 // ── SUPPRIMER ───────────────────────────────────────────────────────────────
 
 /** Supprime la carte ET sa branche. Rend la carte où poser la sélection ensuite. */
@@ -185,12 +204,20 @@ export interface Groupe {
 }
 
 /**
- * Colonne 1 : les racines. Colonne n+1 : les filles de chaque carte de la
- * colonne n (sauf celles présentes dans `pliees`), un groupe par mère.
+ * Colonne 1 : les racines (ou uniquement `focusId` si le mode Focus est actif).
+ * Colonne n+1 : les filles de chaque carte de la colonne n (sauf celles présentes
+ * dans `pliees`), un groupe par mère.
  */
-export function colonnes(doc: Document, pliees?: ReadonlySet<number>): Groupe[][] {
+export function colonnes(doc: Document, pliees?: ReadonlySet<number>, focusId?: number | null): Groupe[][] {
 	const resultat: Groupe[][] = []
-	let courante: Groupe[] = doc.racines.length ? [{ parent: null, cartes: doc.racines }] : []
+	let courante: Groupe[] = []
+	if (focusId !== undefined && focusId !== null) {
+		const place = trouver(doc, focusId)
+		if (place) courante = [{ parent: place.parent, cartes: [place.carte] }]
+	}
+	if (!courante.length && doc.racines.length) {
+		courante = [{ parent: null, cartes: doc.racines }]
+	}
 	while (courante.length) {
 		resultat.push(courante)
 		courante = courante
@@ -204,16 +231,28 @@ export function colonnes(doc: Document, pliees?: ReadonlySet<number>): Groupe[][
 // ── NAVIGUER ────────────────────────────────────────────────────────────────
 
 /** Haut/bas parcourent toute la colonne visible, d'un groupe à l'autre. */
-export function voisine(doc: Document, id: number, sens: Sens, pliees?: ReadonlySet<number>): number | null {
+export function voisine(
+	doc: Document,
+	id: number,
+	sens: Sens,
+	pliees?: ReadonlySet<number>,
+	focusId?: number | null,
+): number | null {
 	const place = trouver(doc, id)
 	if (!place) return null
-	if (sens === 'gauche') return place.parent?.id ?? null
+	const placeFocus = focusId !== undefined && focusId !== null ? trouver(doc, focusId) : null
+	if (sens === 'gauche') {
+		if (placeFocus && id === placeFocus.carte.id) return null
+		return place.parent?.id ?? null
+	}
 	if (sens === 'droite') {
 		if (pliees && pliees.has(id)) return null
 		return place.carte.enfants[0]?.id ?? null
 	}
-	const cols = colonnes(doc, pliees)
-	const colonne = cols[place.profondeur]?.flatMap((g) => g.cartes) ?? []
+	const cols = colonnes(doc, pliees, focusId)
+	const profRelative = placeFocus ? place.profondeur - placeFocus.profondeur : place.profondeur
+	if (profRelative < 0) return null
+	const colonne = cols[profRelative]?.flatMap((g) => g.cartes) ?? []
 	const i = colonne.findIndex((c) => c.id === id)
 	if (i === -1) return null
 	return colonne[i + (sens === 'haut' ? -1 : 1)]?.id ?? null
