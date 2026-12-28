@@ -134,3 +134,23 @@ test('une note changée ailleurs pendant l\'écriture garde les deux modificatio
 	// La carte a disparu ailleurs → null aussi.
 	assert.equal(reprendreEdition(analyser('<!--section: 1-->\nB\n'), '2', 'B', 'x'), null)
 })
+
+test('un marqueur à l\'intérieur d\'un bloc de code est ignoré', () => {
+	const src = '<!--section: 1-->\nExemple :\n```md\n<!--section: 2-->\nFaux marqueur\n```\n<!--section: 2-->\nVraie carte 2\n'
+	const doc = analyser(src)
+	assert.equal(doc.racines.length, 2)
+	assert.ok(doc.racines[0].texte.includes('<!--section: 2-->'))
+	assert.equal(doc.racines[1].texte, 'Vraie carte 2')
+	assert.equal(serialiser(doc), src)
+	// retirerMarqueurs conserve aussi le marqueur d'exemple dans le bloc de code
+	const propre = retirerMarqueurs(src)
+	assert.ok(propre.includes('```md\n<!--section: 2-->\nFaux marqueur\n```'))
+	assert.ok(!aDesMarqueurs(propre))
+})
+
+test('compterMots ignore la syntaxe Markdown et la ponctuation isolée', async () => {
+	const { compterMots } = await import('../.epreuves/format.mjs')
+	assert.equal(compterMots('### Titre clair\n\nDeux mots **en gras** !'), 6)
+	assert.equal(compterMots('![img](photo.png) — '), 0)
+	assert.equal(compterMots(''), 0)
+})

@@ -1,9 +1,11 @@
 {
-	"id": "ecrire-en-branches",
-	"name": "Écrire en branches",
-	"version": "0.2.0",
-	"minAppVersion": "1.5.7",
-	"description": "Write in small cards laid out in columns, inside an ordinary Markdown note. Lineage-compatible file format.",
+	"id": "branch-writer-cockpit",
+	"name": "Branch Writer Cockpit",
+	"version": "1.0.0",
+	"minAppVersion": "1.8.7",
+	"description": "Write and outline in branching cards laid out in columns inside an ordinary Markdown note. Lineage & Gingko compatible, with clean editor chips, instant search, split, folding, and full mobile touch UX.",
 	"author": "DevidCode",
+	"authorUrl": "https://github.com/DevidCode",
+	"fundingUrl": "https://ko-fi.com/devidcode",
 	"isDesktopOnly": false
 }

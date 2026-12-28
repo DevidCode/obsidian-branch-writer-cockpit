@@ -1,43 +1,56 @@
-// ÉCRIRE EN BRANCHES — le point d'entrée du plugin.
+// BRANCH WRITER COCKPIT — entry point.
 //
-// Une note qui porte `branch-writing: true` dans son en-tête s'ouvre en
-// colonnes de cartes. Un bouton rebascule vers le fichier, un autre ouvre le
-// fichier à droite : les deux vues se suivent en direct.
+// Notes with `branch-writing: true` in frontmatter open in a column-based card
+// tree (Lineage-compatible Markdown format), synced live with the underlying file.
 
 import { Extension } from '@codemirror/state'
 import {
-	App, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, WorkspaceLeaf, normalizePath,
+	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, WorkspaceLeaf, normalizePath,
 } from 'obsidian'
 import { analyser, aDesMarqueurs, convertir, numeroter, retirerMarqueurs, serialiser, textePropre } from './src/format'
 import { confirmer } from './src/confirmer'
+import { LangSetting, ResolvedLang, Strings, getStrings, resolveLanguage } from './src/i18n'
 import { masquerMarqueurs } from './src/masque'
+import { getReleaseNote } from './src/release_notes'
 import { TYPE_VUE, VueBranches, estNoteEnBranches } from './src/vue'
 
 interface Reglages {
+	langue: LangSetting
 	largeurColonne: number
 	afficherNumeros: boolean
+	afficherCompteurMots: boolean
 	masquerMarqueurs: boolean
 	ouvertureAuto: boolean
 	modeTactile: 'auto' | 'toujours' | 'jamais'
+	showReleaseNotes: boolean
+	lastSeenVersion: string
 }
 
 const DEFAUT: Reglages = {
+	langue: 'auto',
 	largeurColonne: 340,
 	afficherNumeros: false,
+	afficherCompteurMots: true,
 	masquerMarqueurs: true,
 	ouvertureAuto: true,
 	modeTactile: 'auto',
+	showReleaseNotes: true,
+	lastSeenVersion: '',
 }
 
-export default class EcrireEnBranches extends Plugin {
+export default class BranchWriterCockpit extends Plugin {
 	reglages: Reglages = { ...DEFAUT }
-	/**
-	 * Les onglets où l'on a choisi de voir le FICHIER : l'ouverture automatique
-	 * ne les rebascule pas en cartes dans notre dos.
-	 */
 	private enFichier = new WeakMap<WorkspaceLeaf, string>()
 	private boutons = new WeakSet<MarkdownView>()
 	private extensions: Extension[] = []
+
+	resolvedLang(): ResolvedLang {
+		return resolveLanguage(this.reglages.langue)
+	}
+
+	t(): Strings {
+		return getStrings(this.resolvedLang())
+	}
 
 	async onload() {
 		this.reglages = { ...DEFAUT, ...(await this.loadData()) }
@@ -47,48 +60,49 @@ export default class EcrireEnBranches extends Plugin {
 		this.appliquerMasque()
 		this.registerEditorExtension(this.extensions)
 
-		this.addRibbonIcon('git-branch', 'Nouvelle note en branches', () => this.nouvelleNote())
+		this.addRibbonIcon('git-branch', this.t().ribbonNewNote, () => { void this.nouvelleNote() })
 		this.commandes()
 
-		// Ouvrir en cartes une note marquée, et poser le bouton de retour sur sa vue fichier.
 		this.registerEvent(this.app.workspace.on('file-open', (file) => this.surOuverture(file)))
 		this.registerEvent(this.app.workspace.on('layout-change', () => this.poserBoutons()))
-		// Un onglet restauré au démarrage n'est ouvert qu'à sa première
-		// activation : c'est là qu'il reçoit son bouton, et qu'une note en
-		// branches passe en cartes.
 		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
 			this.poserBoutons()
 			if (leaf?.view instanceof MarkdownView) this.surOuverture(leaf.view.file)
 		}))
-		// L'en-tête n'est pas encore lu à l'ouverture d'une note fraîchement synchronisée :
-		// on réessaie quand Obsidian a fini de l'analyser.
 		this.registerEvent(this.app.metadataCache.on('changed', (file) => {
 			if (file === this.app.workspace.getActiveFile()) this.surOuverture(file)
 		}))
 
-		// La vue fichier modifiée à droite → les cartes suivent.
-		this.registerEvent(this.app.vault.on('modify', async (file) => {
+		this.registerEvent(this.app.vault.on('modify', (file) => {
 			if (!(file instanceof TFile)) return
 			const vues = this.app.workspace.getLeavesOfType(TYPE_VUE)
 				.map((l) => l.view)
 				.filter((v): v is VueBranches => v instanceof VueBranches && v.file === file)
 			if (!vues.length) return
-			const contenu = await this.app.vault.read(file)
-			vues.forEach((v) => v.recharger(contenu))
+			void this.app.vault.read(file).then((contenu) => {
+				vues.forEach((v) => v.recharger(contenu))
+			})
 		}))
 
 		this.app.workspace.onLayoutReady(() => {
 			this.poserBoutons()
-			// Au démarrage, Obsidian restaure les onglets sans émettre d'ouverture :
-			// une note en branches restée en vue fichier ne basculerait jamais.
+			void this.maybeShowWhatsNew()
 			if (!this.reglages.ouvertureAuto) return
 			this.app.workspace.getLeavesOfType('markdown').forEach((leaf) => {
-				// Un onglet encore différé n'a pas de fichier : il basculera à sa première activation.
 				if (!(leaf.view instanceof MarkdownView)) return
 				const file = leaf.view.file
 				if (file && estNoteEnBranches(this.app, file)) void this.ouvrirEnCartes(leaf, file)
 			})
 		})
+	}
+
+	private async maybeShowWhatsNew() {
+		const ver = this.manifest.version
+		if (!this.reglages.showReleaseNotes || this.reglages.lastSeenVersion === ver) return
+		const note = getReleaseNote(ver, this.resolvedLang())
+		this.reglages.lastSeenVersion = ver
+		await this.saveData(this.reglages)
+		if (note) new WhatsNewModal(this.app, this).open()
 	}
 
 	async sauver() {
@@ -112,10 +126,6 @@ export default class EcrireEnBranches extends Plugin {
 		const vue = this.app.workspace.getActiveViewOfType(MarkdownView)
 		if (!vue || vue.file !== file) return
 		const leaf = vue.leaf
-		// ⚠️ Pas tout de suite : quand l'onglet affichait déjà des cartes,
-		// Obsidian annonce l'ouverture AVANT d'avoir fini d'y poser la vue
-		// fichier, et l'écrase ensuite par-dessus notre bascule (vu en pilotant).
-		// On attend que l'onglet soit stable, et on revérifie un peu plus tard.
 		const essayer = () => {
 			const v = leaf.view
 			if (!(v instanceof MarkdownView) || v.file !== file) return
@@ -155,21 +165,12 @@ export default class EcrireEnBranches extends Plugin {
 		this.app.workspace.setActiveLeaf(vue.leaf, { focus: true })
 	}
 
-	/**
-	 * Sur la vue fichier d'une note en branches : un bouton pour revenir aux cartes.
-	 *
-	 * ⛔ `getLeavesOfType('markdown')` rend aussi les onglets DIFFÉRÉS : au
-	 * démarrage, Obsidian (1.7 et après) ne les ouvre qu'à leur première
-	 * activation, et leur vue n'est qu'une coquille — ni `addAction`, ni `file`.
-	 * Les traiter comme des vues fichier faisait échouer le chargement du
-	 * plugin (0.1.0). On les saute : ils sont repris à leur activation.
-	 */
 	private poserBoutons() {
 		this.app.workspace.getLeavesOfType('markdown').forEach((leaf) => {
 			const vue = leaf.view
 			if (!(vue instanceof MarkdownView) || this.boutons.has(vue)) return
 			this.boutons.add(vue)
-			const bouton = vue.addAction('git-branch', 'Voir en branches', () => this.basculer(leaf))
+			const bouton = vue.addAction('git-branch', this.t().actionViewBranches, () => { void this.basculer(leaf) })
 			const afficher = () => bouton.toggle(estNoteEnBranches(this.app, vue.file))
 			afficher()
 			this.registerEvent(this.app.workspace.on('file-open', afficher))
@@ -180,15 +181,17 @@ export default class EcrireEnBranches extends Plugin {
 	// ── LES COMMANDES ───────────────────────────────────────────────────────
 
 	private commandes() {
+		const t = this.t()
+
 		this.addCommand({
-			id: 'nouvelle-note',
-			name: 'Nouvelle note en branches',
-			callback: () => this.nouvelleNote(),
+			id: 'new-branch-note',
+			name: t.cmdNewNote,
+			callback: () => { void this.nouvelleNote() },
 		})
 
 		this.addCommand({
-			id: 'basculer',
-			name: 'Basculer entre cartes et fichier',
+			id: 'toggle-view',
+			name: t.cmdToggle,
 			checkCallback: (verifier) => {
 				const leaf = this.app.workspace.getMostRecentLeaf()
 				const vue = leaf?.view
@@ -199,8 +202,8 @@ export default class EcrireEnBranches extends Plugin {
 		})
 
 		this.addCommand({
-			id: 'ouvrir-a-droite',
-			name: 'Ouvrir le fichier à droite',
+			id: 'open-right',
+			name: t.cmdOpenRight,
 			checkCallback: (verifier) => {
 				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
 				if (verifier) return !!vue
@@ -209,8 +212,8 @@ export default class EcrireEnBranches extends Plugin {
 		})
 
 		this.addCommand({
-			id: 'convertir',
-			name: 'Convertir la note en branches (les titres donnent l\'arbre)',
+			id: 'convert-note',
+			name: t.cmdConvert,
 			checkCallback: (verifier) => {
 				const vue = this.app.workspace.getActiveViewOfType(MarkdownView)
 				const possible = !!vue?.file && !estNoteEnBranches(this.app, vue.file)
@@ -220,8 +223,38 @@ export default class EcrireEnBranches extends Plugin {
 		})
 
 		this.addCommand({
-			id: 'copier-texte',
-			name: 'Copier le texte sans marqueurs',
+			id: 'search-tree',
+			name: t.cmdSearch,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				if (verifier) return !!vue
+				if (vue) vue.ouvrirRecherche()
+			},
+		})
+
+		this.addCommand({
+			id: 'split-card',
+			name: t.cmdSplit,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				if (verifier) return !!vue
+				if (vue) vue.scinderCarteActive()
+			},
+		})
+
+		this.addCommand({
+			id: 'toggle-collapse',
+			name: t.cmdToggleCollapse,
+			checkCallback: (verifier) => {
+				const vue = this.app.workspace.getActiveViewOfType(VueBranches)
+				if (verifier) return !!vue
+				if (vue) vue.basculerPliage()
+			},
+		})
+
+		this.addCommand({
+			id: 'copy-clean-text',
+			name: t.cmdCopyClean,
 			checkCallback: (verifier) => {
 				const file = this.app.workspace.getActiveFile()
 				const possible = !!file && estNoteEnBranches(this.app, file)
@@ -231,8 +264,8 @@ export default class EcrireEnBranches extends Plugin {
 		})
 
 		this.addCommand({
-			id: 'retirer',
-			name: 'Revenir à une note ordinaire (retire les marqueurs)',
+			id: 'revert-note',
+			name: t.cmdRevert,
 			checkCallback: (verifier) => {
 				const file = this.app.workspace.getActiveFile()
 				const possible = !!file && estNoteEnBranches(this.app, file)
@@ -245,9 +278,10 @@ export default class EcrireEnBranches extends Plugin {
 	async nouvelleNote() {
 		const parent = this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? '')
 		const dossier = parent instanceof TFolder ? parent.path : ''
-		let chemin = normalizePath(`${dossier}/Sans titre en branches.md`)
+		const base = this.t().untitledNote
+		let chemin = normalizePath(`${dossier}/${base}.md`)
 		for (let i = 1; this.app.vault.getAbstractFileByPath(chemin); i++) {
-			chemin = normalizePath(`${dossier}/Sans titre en branches ${i}.md`)
+			chemin = normalizePath(`${dossier}/${base} ${i}.md`)
 		}
 		const fichier = await this.app.vault.create(chemin, '---\nbranch-writing: true\n---\n<!--section: 1-->\n')
 		await this.ouvrirEnCartes(this.app.workspace.getLeaf(false), fichier)
@@ -255,7 +289,7 @@ export default class EcrireEnBranches extends Plugin {
 
 	private async convertir(leaf: WorkspaceLeaf, file: TFile) {
 		await this.app.vault.process(file, (texte) => {
-			if (aDesMarqueurs(texte)) return texte // déjà découpée : on n'y touche pas
+			if (aDesMarqueurs(texte)) return texte
 			const doc = analyser('')
 			const yaml = texte.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/)?.[0] ?? ''
 			doc.entete = yaml
@@ -263,91 +297,162 @@ export default class EcrireEnBranches extends Plugin {
 			numeroter(doc)
 			return serialiser(doc)
 		})
-		await this.app.fileManager.processFrontMatter(file, (fm) => { fm['branch-writing'] = true })
-		new Notice('Note découpée en cartes. Le texte n\'a pas changé, seuls des marqueurs ont été ajoutés.')
+		await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { fm['branch-writing'] = true })
+		new Notice(this.t().noticeConverted)
 		await this.ouvrirEnCartes(leaf, file)
 	}
 
 	private async copierTexte(file: TFile) {
 		const doc = analyser(await this.app.vault.read(file))
 		await navigator.clipboard.writeText(textePropre(doc))
-		new Notice('Texte copié, sans les marqueurs.')
+		new Notice(this.t().noticeCopied)
 	}
 
 	private async retirer(file: TFile) {
-		if (!(await confirmer(this.app, 'Retirer les marqueurs de cette note ? Le texte reste, la structure en cartes est perdue.', 'Retirer'))) return
+		const t = this.t()
+		if (!(await confirmer(this.app, t.confirmRevert, t.btnRevert, t.btnCancel))) return
 		for (const leaf of this.app.workspace.getLeavesOfType(TYPE_VUE)) {
 			if (leaf.view instanceof VueBranches && leaf.view.file === file) await this.ouvrirEnFichier(leaf, file)
 		}
 		await this.app.vault.process(file, retirerMarqueurs)
-		await this.app.fileManager.processFrontMatter(file, (fm) => { delete fm['branch-writing'] })
-		new Notice('La note est redevenue une note ordinaire.')
+		await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { delete fm['branch-writing'] })
+		new Notice(t.noticeReverted)
+	}
+}
+
+class WhatsNewModal extends Modal {
+	constructor(app: App, private plugin: BranchWriterCockpit) { super(app) }
+
+	onOpen() {
+		const { contentEl } = this
+		const t = this.plugin.t()
+		const ver = this.plugin.manifest.version
+		const note = getReleaseNote(ver, this.plugin.resolvedLang())
+
+		contentEl.empty()
+		contentEl.addClass('eeb-whatsnew-modal')
+		contentEl.createEl('h2', { text: t.whatsNewTitle(ver) })
+
+		if (note) {
+			contentEl.createEl('h3', { text: t.whatsNewBenefits })
+			const benUl = contentEl.createEl('ul')
+			for (const line of note.benefits) benUl.createEl('li', { text: line })
+
+			contentEl.createEl('h3', { text: t.whatsNewHowTo })
+			const howOl = contentEl.createEl('ol')
+			for (const line of note.howTo) howOl.createEl('li', { text: line })
+
+			contentEl.createEl('h3', { text: t.whatsNewSummary })
+			const sumUl = contentEl.createEl('ul')
+			for (const line of note.summary) sumUl.createEl('li', { text: line })
+		}
+
+		new Setting(contentEl)
+			.setName(t.whatsNewToggle)
+			.addToggle((tog) => tog
+				.setValue(this.plugin.reglages.showReleaseNotes)
+				.onChange(async (v) => {
+					this.plugin.reglages.showReleaseNotes = v
+					await this.plugin.sauver()
+				}))
+
+		const footer = contentEl.createDiv({ cls: 'eeb-whatsnew-footer' })
+		const links = footer.createDiv({ cls: 'eeb-whatsnew-links' })
+		links.createEl('a', {
+			text: t.whatsNewFeedback,
+			href: 'https://github.com/DevidCode/obsidian-branch-writer-cockpit/issues',
+			attr: { target: '_blank', rel: 'noopener noreferrer' },
+		})
+		links.createSpan({ text: ' · ' })
+		links.createEl('a', {
+			text: t.whatsNewSupport,
+			href: 'https://ko-fi.com/devidcode',
+			attr: { target: '_blank', rel: 'noopener noreferrer' },
+		})
+		footer.createEl('button', { text: t.whatsNewClose, cls: 'mod-cta' })
+			.addEventListener('click', () => this.close())
+	}
+
+	onClose() {
+		this.contentEl.empty()
 	}
 }
 
 class OngletReglages extends PluginSettingTab {
-	constructor(app: App, private plugin: EcrireEnBranches) { super(app, plugin) }
+	constructor(app: App, private plugin: BranchWriterCockpit) { super(app, plugin) }
 
 	display() {
 		const { containerEl } = this
 		containerEl.empty()
 		const r = this.plugin.reglages
+		const t = this.plugin.t()
 
 		new Setting(containerEl)
-			.setName('Largeur des colonnes')
-			.setDesc('En pixels.')
+			.setName(t.setLanguageName)
+			.setDesc(t.setLanguageDesc)
+			.addDropdown((d) => d
+				.addOption('auto', t.setLangAuto)
+				.addOption('en', 'English')
+				.addOption('fr', 'Français')
+				.setValue(r.langue)
+				.onChange(async (v) => {
+					r.langue = v as LangSetting
+					await this.plugin.sauver()
+					this.display()
+				}))
+
+		new Setting(containerEl)
+			.setName(t.setColWidthName)
+			.setDesc(t.setColWidthDesc)
 			.addSlider((s) => s.setLimits(220, 600, 20).setValue(r.largeurColonne).setDynamicTooltip()
 				.onChange(async (v) => { r.largeurColonne = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
-			.setName('Afficher les numéros des cartes')
-			.setDesc('Le numéro de section (1.2.4) en coin de carte : il permet de retrouver la carte dans le fichier.')
-			.addToggle((t) => t.setValue(r.afficherNumeros)
+			.setName(t.setNumbersName)
+			.setDesc(t.setNumbersDesc)
+			.addToggle((tog) => tog.setValue(r.afficherNumeros)
 				.onChange(async (v) => { r.afficherNumeros = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
-			.setName('Masquer les marqueurs dans l\'éditeur')
-			.setDesc('En mode source et en aperçu en direct, chaque <!--section--> devient une petite pastille « § 1.2 ». Le fichier n\'est pas modifié.')
-			.addToggle((t) => t.setValue(r.masquerMarqueurs)
+			.setName(t.setWordCountName)
+			.setDesc(t.setWordCountDesc)
+			.addToggle((tog) => tog.setValue(r.afficherCompteurMots)
+				.onChange(async (v) => { r.afficherCompteurMots = v; await this.plugin.sauver() }))
+
+		new Setting(containerEl)
+			.setName(t.setHideMarkersName)
+			.setDesc(t.setHideMarkersDesc)
+			.addToggle((tog) => tog.setValue(r.masquerMarqueurs)
 				.onChange(async (v) => { r.masquerMarqueurs = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
-			.setName('Ouvrir automatiquement en cartes')
-			.setDesc('Une note qui porte « branch-writing: true » s\'ouvre directement en colonnes.')
-			.addToggle((t) => t.setValue(r.ouvertureAuto)
+			.setName(t.setAutoOpenName)
+			.setDesc(t.setAutoOpenDesc)
+			.addToggle((tog) => tog.setValue(r.ouvertureAuto)
 				.onChange(async (v) => { r.ouvertureAuto = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
-			.setName('Mode tactile')
-			.setDesc('Une barre d\'outils en bas de la vue, et toucher une carte déjà choisie pour y écrire. « Automatique » l\'active sur téléphone, sur tablette et sur un écran tactile.')
+			.setName(t.setTouchName)
+			.setDesc(t.setTouchDesc)
 			.addDropdown((d) => d
-				.addOption('auto', 'Automatique')
-				.addOption('toujours', 'Toujours')
-				.addOption('jamais', 'Jamais')
+				.addOption('auto', t.setTouchAuto)
+				.addOption('toujours', t.setTouchAlways)
+				.addOption('jamais', t.setTouchNever)
 				.setValue(r.modeTactile)
 				.onChange(async (v) => { r.modeTactile = v as Reglages['modeTactile']; await this.plugin.sauver() }))
 
-		containerEl.createEl('h3', { text: 'Raccourcis' })
-		const liste = containerEl.createEl('ul')
-		for (const ligne of [
-			'Flèches : passer d\'une carte à l\'autre',
-			'Entrée : écrire dans la carte — Échap ou Ctrl + Entrée : en sortir',
-			'Ctrl + ↓ / ↑ : nouvelle carte dessous / dessus — Ctrl + → : nouvelle carte fille',
-			'Ctrl + Alt + flèche : déplacer la carte avec sa branche',
-			'Suppr ou Ctrl + Retour arrière : supprimer la carte',
-			'Ctrl + Maj + J : fusionner avec la carte du dessous',
-			'Ctrl + Z / Ctrl + Maj + Z : annuler / rétablir',
-			'Glisser une carte : moitié haute = avant, moitié basse = après, bord droit = dedans',
-		]) liste.createEl('li', { text: ligne })
+		new Setting(containerEl)
+			.setName(t.setReleaseNotesName)
+			.setDesc(t.setReleaseNotesDesc)
+			.addToggle((tog) => tog.setValue(r.showReleaseNotes)
+				.onChange(async (v) => { r.showReleaseNotes = v; await this.plugin.sauver() }))
 
-		containerEl.createEl('h3', { text: 'Au doigt (mode tactile)' })
+		containerEl.createEl('h3', { text: t.setShortcutsHeading })
+		const liste = containerEl.createEl('ul')
+		for (const ligne of t.setShortcutsList) liste.createEl('li', { text: ligne })
+
+		containerEl.createEl('h3', { text: t.setTouchHeading })
 		const doigt = containerEl.createEl('ul')
-		for (const ligne of [
-			'Toucher une carte : la choisir — la toucher à nouveau : écrire dedans',
-			'Barre du bas : Dessus, Dessous, Fille, Écrire, Déplacer, Suppr., Annuler',
-			'Pendant l\'écriture : Terminé, ou enchaîner une carte Dessous ou Fille',
-			'Déplacer : Monter, Descendre, Sortir (d\'un étage), Rentrer (sous la sœur du dessus), Fini',
-			'Petit écran : une colonne à la fois — glisser vers la gauche pour les filles, le fil d\'Ariane pour remonter',
-		]) doigt.createEl('li', { text: ligne })
+		for (const ligne of t.setTouchList) doigt.createEl('li', { text: ligne })
 	}
 }

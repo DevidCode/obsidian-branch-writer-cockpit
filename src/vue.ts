@@ -1,40 +1,52 @@
-// L'ÉCRAN EN COLONNES.
+// L'ÉCRAN EN COLONNES — Branch Writer Cockpit.
 //
-// Une vue de fichier texte d'Obsidian (TextFileView) : Obsidian lit le fichier
-// et nous le donne (setViewData), puis nous le redemande pour l'enregistrer
-// (getViewData). Entre les deux, tout passe par le document en mémoire —
-// l'écran est entièrement redessiné à partir de lui après chaque geste.
+// Vue TextFileView d'Obsidian : colonnes de cartes synchronisées en direct avec
+// la note Markdown source, recherche instantanée, scission au curseur, pliage de
+// branche, compteur de mots, boutons discrets + sur bureau et barre tactile 48 px.
 
-import { MarkdownRenderer, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, moment, setIcon } from 'obsidian'
+import {
+	CachedMetadata, MarkdownRenderer, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, moment, setIcon,
+} from 'obsidian'
 import { confirmer } from './confirmer'
-import { Carte, Document, analyser, aplatir, numeroter, reprendreEdition, serialiser } from './format'
+import {
+	Carte, Document, analyser, aplatir, compterMots, numeroter, reprendreEdition, serialiser,
+} from './format'
 import {
 	Depot, OuCreer, Sens, ajouter, ancetres, colonnes, deplacer, deposer, descendants, fusionnerDessous,
-	supprimer, trouver, voisine,
+	rechercher, scinder, supprimer, trouver, voisine,
 } from './arbre'
-import type EcrireEnBranches from '../main'
+import type BranchWriterCockpit from '../main'
 
-export const TYPE_VUE = 'ecrire-en-branches'
-const TYPE_GLISSE = 'application/x-ecrire-en-branches'
-/** En dessous de cette largeur de vue, une colonne à la fois. */
+export const TYPE_VUE = 'branch-writer-cockpit'
+const TYPE_GLISSE = 'application/x-branch-writer-cockpit'
 const LARGEUR_ETROITE = 640
 
 export class VueBranches extends TextFileView {
 	private doc: Document = analyser('')
 	private actif: number | null = null
 	private edition: number | null = null
+	private zoneActive: HTMLTextAreaElement | null = null
 	private annuler: string[] = []
 	private refaire: string[] = []
-	/** Rendu Markdown déjà fait, par carte : on ne refait que ce qui a changé. */
 	private rendus = new Map<number, { texte: string; el: HTMLElement }>()
+	private pliees = new Set<number>()
+	private rechercheOuverte = false
+	private requete = ''
+	private resultatsRecherche: number[] = []
+	private indexRecherche = 0
+	private barreRecherche!: HTMLElement
+	private champRecherche!: HTMLInputElement
+	private compteurRecherche!: HTMLElement
 	private ecran!: HTMLElement
 	private fil!: HTMLElement
 	private barre!: HTMLElement
-	/** La barre d'outils tactile est en mode « Déplacer » : quatre flèches. */
 	private modeDeplacer = false
 	private etroit = false
+	private raccourcisBranches = false
+	private texteAvantEdition = ''
+	private dernierClic: { id: number | null; quand: number } = { id: null, quand: 0 }
 
-	constructor(leaf: WorkspaceLeaf, private plugin: EcrireEnBranches) {
+	constructor(leaf: WorkspaceLeaf, private plugin: BranchWriterCockpit) {
 		super(leaf)
 		this.scope = new Scope(this.app.scope)
 		this.raccourcis()
@@ -42,17 +54,18 @@ export class VueBranches extends TextFileView {
 
 	getViewType() { return TYPE_VUE }
 	getIcon() { return 'git-branch' }
-	getDisplayText() { return this.file?.basename ?? 'Écrire en branches' }
+	getDisplayText() { return this.file?.basename ?? this.plugin.t().pluginName }
 
 	async onOpen() {
+		const t = this.plugin.t()
 		this.contentEl.empty()
 		this.contentEl.addClass('eeb-vue')
 		this.fil = this.contentEl.createDiv({ cls: 'eeb-fil' })
+		this.construireBarreRecherche()
 		this.ecran = this.contentEl.createDiv({ cls: 'eeb-ecran' })
 		this.ecran.tabIndex = 0
 		this.barre = this.contentEl.createDiv({ cls: 'eeb-barre' })
-		// La largeur de la VUE décide, pas celle de l'écran : un volet serré sur
-		// un grand écran a les mêmes besoins qu'un téléphone.
+
 		const observateur = new ResizeObserver(() => {
 			const etroit = this.contentEl.clientWidth > 0 && this.contentEl.clientWidth < LARGEUR_ETROITE
 			if (etroit === this.etroit) return
@@ -63,25 +76,117 @@ export class VueBranches extends TextFileView {
 		this.register(() => observateur.disconnect())
 		this.registerDomEvent(window, 'resize', () => this.caserBarre())
 
-		// ⛔ Obsidian n'active les raccourcis d'une vue (`this.scope`) que
-		// lorsque son onglet DEVIENT actif. La bascule automatique remplace la
-		// vue fichier par les cartes dans le MÊME onglet, déjà actif : aucun
-		// changement, raccourcis jamais branchés — les flèches ne faisaient
-		// rien (présent dès la 0.1.0, vu en pilotant une instance neuve). On
-		// les branche donc nous-mêmes quand le focus entre dans la vue.
 		this.registerDomEvent(this.contentEl, 'focusin', () => this.brancherRaccourcis())
 		this.registerDomEvent(this.contentEl, 'focusout', (e) => {
 			if (!this.contentEl.contains(e.relatedTarget as Node | null)) this.debrancherRaccourcis()
 		})
-		this.addAction('file-text', 'Voir le fichier', () => this.plugin.basculer(this.leaf))
-		this.addAction('panel-right', 'Ouvrir le fichier à droite', () => this.plugin.ouvrirADroite(this))
-		// Cliquer dans le vide garde le clavier sur l'écran, sans rien sélectionner.
+
+		this.addAction('search', t.actionSearch, () => this.ouvrirRecherche())
+		this.addAction('file-text', t.actionViewFile, () => { void this.plugin.basculer(this.leaf) })
+		this.addAction('panel-right', t.actionOpenRight, () => { void this.plugin.ouvrirADroite(this) })
+
 		this.ecran.addEventListener('mousedown', (e) => {
 			if (e.target === this.ecran || (e.target as HTMLElement).hasClass('eeb-colonne')) this.ecran.focus()
 		})
 	}
 
-	private raccourcisBranches = false
+	private construireBarreRecherche() {
+		const t = this.plugin.t()
+		this.barreRecherche = this.contentEl.createDiv({ cls: 'eeb-recherche' })
+		this.barreRecherche.toggle(false)
+
+		this.champRecherche = this.barreRecherche.createEl('input', {
+			cls: 'eeb-recherche-input',
+			attr: { type: 'search', placeholder: t.searchPlaceholder },
+		})
+		this.compteurRecherche = this.barreRecherche.createSpan({ cls: 'eeb-recherche-count' })
+
+		const btnPrev = this.barreRecherche.createEl('button', { cls: 'eeb-recherche-btn', attr: { 'aria-label': 'Previous' } })
+		setIcon(btnPrev, 'chevron-up')
+		btnPrev.addEventListener('click', () => this.sauterResultat(-1))
+
+		const btnNext = this.barreRecherche.createEl('button', { cls: 'eeb-recherche-btn', attr: { 'aria-label': 'Next' } })
+		setIcon(btnNext, 'chevron-down')
+		btnNext.addEventListener('click', () => this.sauterResultat(1))
+
+		const btnClose = this.barreRecherche.createEl('button', { cls: 'eeb-recherche-btn', attr: { 'aria-label': 'Close' } })
+		setIcon(btnClose, 'x')
+		btnClose.addEventListener('click', () => this.fermerRecherche())
+
+		this.champRecherche.addEventListener('input', () => {
+			this.requete = this.champRecherche.value
+			this.majRecherche(true)
+		})
+		this.champRecherche.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter') {
+				e.preventDefault()
+				this.sauterResultat(e.shiftKey ? -1 : 1)
+			} else if (e.key === 'Escape') {
+				e.preventDefault()
+				this.fermerRecherche()
+			}
+		})
+	}
+
+	ouvrirRecherche() {
+		this.finirEdition()
+		this.rechercheOuverte = true
+		this.barreRecherche.toggle(true)
+		this.champRecherche.placeholder = this.plugin.t().searchPlaceholder
+		this.champRecherche.focus()
+		this.champRecherche.select()
+		this.majRecherche(false)
+	}
+
+	private fermerRecherche() {
+		this.rechercheOuverte = false
+		this.requete = ''
+		this.resultatsRecherche = []
+		this.indexRecherche = 0
+		if (this.champRecherche) this.champRecherche.value = ''
+		if (this.barreRecherche) this.barreRecherche.toggle(false)
+		this.dessiner()
+		this.ecran?.focus()
+	}
+
+	private majRecherche(sauterPremier: boolean) {
+		const t = this.plugin.t()
+		this.resultatsRecherche = rechercher(this.doc, this.requete)
+		if (!this.requete.trim()) {
+			this.compteurRecherche.setText('')
+			this.dessiner()
+			return
+		}
+		if (this.resultatsRecherche.length === 0) {
+			this.compteurRecherche.setText(t.searchNoMatches)
+			this.dessiner()
+			return
+		}
+		if (sauterPremier || this.indexRecherche >= this.resultatsRecherche.length) {
+			this.indexRecherche = 0
+		}
+		const cible = this.resultatsRecherche[this.indexRecherche]
+		this.deplierAncetres(cible)
+		this.actif = cible
+		this.compteurRecherche.setText(t.searchMatches(this.indexRecherche + 1, this.resultatsRecherche.length))
+		this.dessiner()
+	}
+
+	private sauterResultat(pas: number) {
+		if (!this.resultatsRecherche.length) return
+		this.indexRecherche = (this.indexRecherche + pas + this.resultatsRecherche.length) % this.resultatsRecherche.length
+		const cible = this.resultatsRecherche[this.indexRecherche]
+		this.deplierAncetres(cible)
+		this.actif = cible
+		this.compteurRecherche.setText(this.plugin.t().searchMatches(this.indexRecherche + 1, this.resultatsRecherche.length))
+		this.dessiner()
+	}
+
+	private deplierAncetres(id: number) {
+		for (const anc of ancetres(this.doc, id)) {
+			this.pliees.delete(anc.id)
+		}
+	}
 
 	private brancherRaccourcis() {
 		if (!this.scope || this.raccourcisBranches) return
@@ -99,11 +204,6 @@ export class VueBranches extends TextFileView {
 		this.debrancherRaccourcis()
 	}
 
-	/**
-	 * Le mode tactile : barre d'outils, toucher pour écrire, pas de glisser.
-	 * « auto » = l'application mobile, ou un écran dont le pointeur principal
-	 * est le doigt (tablette, écran tactile).
-	 */
 	tactile(): boolean {
 		const r = this.plugin.reglages.modeTactile
 		if (r === 'toujours') return true
@@ -118,32 +218,34 @@ export class VueBranches extends TextFileView {
 	}
 
 	setViewData(data: string, clear: boolean): void {
-		// Obsidian rappelle cette fonction de lui-même quand le fichier change
-		// sur le disque (« modified externally, merging changes automatically »).
-		// En pleine écriture, on recoud au lieu de tout remettre à zéro.
 		if (!clear && this.edition !== null) {
 			this.recoudre(data)
 			return
 		}
-		// On retient la place de la carte active par son numéro : les
-		// identifiants sont refaits à chaque lecture.
 		const numero = this.actif !== null ? this.numeroDe(this.actif) : null
+		const plieesNumeros = new Set<string>()
+		for (const pid of this.pliees) {
+			const n = this.numeroDe(pid)
+			if (n) plieesNumeros.add(n)
+		}
 		this.doc = analyser(data)
 		numeroter(this.doc)
 		this.rendus.clear()
+		this.pliees.clear()
+		const cartes = aplatir(this.doc.racines)
+		for (const c of cartes) {
+			if (plieesNumeros.has(c.numero)) this.pliees.add(c.id)
+		}
 		if (clear) {
 			this.annuler = []
 			this.refaire = []
 		}
-		const cartes = aplatir(this.doc.racines)
 		this.actif = (numero && cartes.find((c) => c.numero === numero)?.id) || cartes[0]?.id || null
 		this.edition = null
-		// À l'ouverture, le clavier va aux cartes : sans ça, les flèches ne
-		// faisaient rien avant un premier clic.
+		this.zoneActive = null
 		if (clear && this.app.workspace.getActiveViewOfType(VueBranches) === this) {
 			window.setTimeout(() => { if (this.edition === null) this.ecran?.focus() }, 0)
 		}
-		// Une note neuve (une seule carte, vide) s'ouvre prête à écrire.
 		if (clear && cartes.length === 1 && cartes[0].texte === '') {
 			this.edition = cartes[0].id
 			this.texteAvantEdition = ''
@@ -155,19 +257,13 @@ export class VueBranches extends TextFileView {
 		this.doc = analyser('')
 		this.actif = null
 		this.edition = null
+		this.zoneActive = null
 		this.rendus.clear()
+		this.pliees.clear()
 	}
 
-	/**
-	 * Relit le fichier quand il a changé ailleurs : la vue fichier ouverte à
-	 * droite, ou la synchronisation qui ramène une modification de la tablette.
-	 *
-	 * ⛔ Ne JAMAIS ignorer ce changement, même en pleine écriture : la sortie de
-	 * la carte réenregistrerait alors l'ancienne version PAR-DESSUS, et le
-	 * changement venu d'ailleurs serait effacé sans un mot (vu en pilotant).
-	 */
 	recharger(contenu: string) {
-		if (contenu === this.getViewData()) return // notre propre enregistrement
+		if (contenu === this.getViewData()) return
 		this.data = contenu
 		this.setViewData(contenu, false)
 	}
@@ -184,11 +280,11 @@ export class VueBranches extends TextFileView {
 			this.actif = recousue.id
 			this.edition = recousue.id
 		} else {
-			// Conflit : la version d'ailleurs gagne, la frappe n'est pas perdue pour autant.
 			this.edition = null
+			this.zoneActive = null
 			this.actif = aplatir(nouveau.racines).find((c) => c.numero === numero)?.id ?? nouveau.racines[0]?.id ?? null
 			void navigator.clipboard.writeText(enCours)
-			new Notice('La note a changé ailleurs pendant que tu écrivais dans cette carte. Ton texte est copié dans le presse-papiers.', 10000)
+			new Notice(this.plugin.t().noticeConflict, 10000)
 		}
 		this.data = this.getViewData()
 		if (this.data !== contenu) this.requestSave()
@@ -200,7 +296,6 @@ export class VueBranches extends TextFileView {
 		return trouver(this.doc, id)?.carte.numero ?? null
 	}
 
-	/** À appeler AVANT chaque geste qui change l'arbre : c'est ce qui rend « annuler » possible. */
 	private memoriser() {
 		this.annuler.push(this.getViewData())
 		if (this.annuler.length > 200) this.annuler.shift()
@@ -228,13 +323,62 @@ export class VueBranches extends TextFileView {
 
 	// ── LES GESTES ──────────────────────────────────────────────────────────
 
-	private creer(ou: OuCreer) {
+	private creer(ou: OuCreer, cibleId?: number) {
 		this.finirEdition()
 		this.memoriser()
-		this.actif = ajouter(this.doc, this.actif, ou)
+		const base = cibleId ?? this.actif
+		if (ou === 'enfant' && base !== null) this.pliees.delete(base)
+		this.actif = ajouter(this.doc, base, ou)
 		this.modifie()
-		// Une carte neuve peut naître hors de l'écran : là, on recentre.
 		this.editer(this.actif, false)
+	}
+
+	scinderCarteActive() {
+		if (this.actif === null) return
+		const place = trouver(this.doc, this.actif)
+		if (!place) return
+		let pos = place.carte.texte.length
+		if (this.edition === this.actif && this.zoneActive) {
+			place.carte.texte = this.zoneActive.value
+			pos = this.zoneActive.selectionStart ?? place.carte.texte.length
+		} else {
+			const idxDouble = place.carte.texte.indexOf('\n\n')
+			if (idxDouble !== -1) pos = idxDouble
+			else {
+				const idxLine = place.carte.texte.indexOf('\n')
+				if (idxLine !== -1) pos = idxLine
+				else return
+			}
+		}
+		this.memoriser()
+		this.edition = null
+		this.zoneActive = null
+		const nouvelleId = scinder(this.doc, place.carte.id, pos)
+		if (nouvelleId === null) {
+			this.annuler.pop()
+			return
+		}
+		this.rendus.delete(place.carte.id)
+		this.actif = nouvelleId
+		this.modifie()
+		this.editer(nouvelleId, false)
+	}
+
+	basculerPliage(id?: number) {
+		const cible = id ?? this.actif
+		if (cible === null) return
+		const place = trouver(this.doc, cible)
+		if (!place || place.carte.enfants.length === 0) return
+		if (this.pliees.has(cible)) {
+			this.pliees.delete(cible)
+		} else {
+			this.finirEdition()
+			this.pliees.add(cible)
+			if (this.actif !== null && descendants(place.carte).some((d) => d.id === this.actif)) {
+				this.actif = cible
+			}
+		}
+		this.dessiner(place.profondeur)
 	}
 
 	private bouger(sens: Sens) {
@@ -252,7 +396,7 @@ export class VueBranches extends TextFileView {
 		if (this.actif === null) {
 			this.actif = this.doc.racines[0]?.id ?? null
 		} else {
-			const id = voisine(this.doc, this.actif, sens)
+			const id = voisine(this.doc, this.actif, sens, this.pliees)
 			if (id === null) return
 			this.actif = id
 		}
@@ -265,14 +409,15 @@ export class VueBranches extends TextFileView {
 		const id = this.actif
 		const place = trouver(this.doc, id)
 		if (!place) return
+		const t = this.plugin.t()
 		const n = descendants(place.carte).length
-		if (n > 0 && !(await confirmer(this.app, `Supprimer cette carte et ses ${n} carte(s) en dessous ?`))) return
-		if (this.actif !== id) return // la sélection a bougé pendant la question
+		if (n > 0 && !(await confirmer(this.app, t.confirmDelete(n), t.btnDelete, t.btnCancel))) return
+		if (this.actif !== id) return
 		this.memoriser()
+		this.pliees.delete(id)
 		this.actif = supprimer(this.doc, this.actif)
 		this.modifie()
 		this.dessiner()
-		// La fenêtre de confirmation a pris le focus : on le rend à l'écran.
 		this.ecran.focus()
 	}
 
@@ -291,6 +436,7 @@ export class VueBranches extends TextFileView {
 	private glisser(id: number, cible: number, ou: Depot) {
 		const avant = this.getViewData()
 		if (!deposer(this.doc, id, cible, ou)) return
+		if (ou === 'enfant') this.pliees.delete(cible)
 		this.annuler.push(avant)
 		this.refaire = []
 		this.actif = id
@@ -299,13 +445,11 @@ export class VueBranches extends TextFileView {
 	}
 
 	// ── LE CLAVIER ──────────────────────────────────────────────────────────
-	// Ctrl (Cmd sur Mac) + flèche : créer.  Ctrl + Alt + flèche : déplacer.
-	// Flèches seules : circuler.  Entrée : écrire.  Échap : sortir de la carte.
 
 	private raccourcis() {
 		const s = this.scope!
 		const horsEdition = (geste: () => void) => () => {
-			if (this.edition !== null) return true // la flèche appartient au texte
+			if (this.edition !== null || document.activeElement === this.champRecherche) return true
 			geste()
 			return false
 		}
@@ -324,12 +468,27 @@ export class VueBranches extends TextFileView {
 			return false
 		})
 		s.register([], 'Escape', () => {
-			if (this.edition === null) return true
-			this.finirEdition()
+			if (this.edition !== null) {
+				this.finirEdition()
+				return false
+			}
+			if (this.rechercheOuverte) {
+				this.fermerRecherche()
+				return false
+			}
+			return true
+		})
+		s.register(['Mod'], 'f', () => {
+			this.ouvrirRecherche()
 			return false
 		})
-		s.register([], 'Delete', horsEdition(() => void this.effacer()))
-		s.register(['Mod'], 'Backspace', horsEdition(() => void this.effacer()))
+		s.register(['Mod', 'Shift'], 'S', () => {
+			this.scinderCarteActive()
+			return false
+		})
+		s.register(['Mod', 'Shift'], 'C', horsEdition(() => this.basculerPliage()))
+		s.register([], 'Delete', horsEdition(() => { void this.effacer() }))
+		s.register(['Mod'], 'Backspace', horsEdition(() => { void this.effacer() }))
 		s.register(['Mod', 'Shift'], 'J', horsEdition(() => this.fusionner()))
 		s.register(['Mod'], 'z', horsEdition(() => this.retablir(this.annuler, this.refaire)))
 		s.register(['Mod', 'Shift'], 'z', horsEdition(() => this.retablir(this.refaire, this.annuler)))
@@ -338,7 +497,6 @@ export class VueBranches extends TextFileView {
 
 	// ── ÉCRIRE DANS UNE CARTE ───────────────────────────────────────────────
 
-	/** @param figer vrai quand on vient de cliquer la carte : sa colonne ne bouge pas. */
 	private editer(id: number, figer = true) {
 		this.actif = id
 		this.edition = id
@@ -346,13 +504,9 @@ export class VueBranches extends TextFileView {
 		this.dessiner(figer ? trouver(this.doc, id)?.profondeur ?? null : null)
 	}
 
-	private texteAvantEdition = ''
-	private dernierClic: { id: number | null; quand: number } = { id: null, quand: 0 }
-
 	private finirEdition() {
 		if (this.edition === null) return
 		const place = trouver(this.doc, this.edition)
-		// Une seule entrée d'annulation pour toute la frappe dans la carte.
 		if (place && place.carte.texte !== this.texteAvantEdition) {
 			const carte = place.carte
 			const fini = carte.texte
@@ -362,6 +516,7 @@ export class VueBranches extends TextFileView {
 			carte.texte = fini
 		}
 		this.edition = null
+		this.zoneActive = null
 		this.modifie()
 		this.dessiner()
 		this.ecran.focus()
@@ -369,35 +524,32 @@ export class VueBranches extends TextFileView {
 
 	private zoneDeTexte(carte: Carte, el: HTMLElement) {
 		const zone = el.createEl('textarea', { cls: 'eeb-saisie' })
+		this.zoneActive = zone
 		zone.value = carte.texte
 		const ajuster = () => {
-			zone.style.height = 'auto'
-			zone.style.height = `${zone.scrollHeight}px`
+			zone.setCssProps({ height: 'auto' })
+			zone.setCssProps({ height: `${zone.scrollHeight}px` })
 		}
 		zone.addEventListener('input', () => {
 			carte.texte = zone.value
 			ajuster()
 			this.data = this.getViewData()
 			this.requestSave()
+			this.dessinerFil(carte)
 		})
 		zone.addEventListener('blur', () => {
-			// Un clic ailleurs dans Obsidian termine l'écriture, comme Échap.
 			window.setTimeout(() => {
 				if (this.edition === carte.id && document.activeElement !== zone) this.finirEdition()
 			}, 0)
 		})
-		zone.addEventListener('paste', (e) => this.collerImages(e, e.clipboardData?.files, zone, carte))
-		zone.addEventListener('drop', (e) => this.collerImages(e, e.dataTransfer?.files, zone, carte))
-		// Le focus tout de suite, pas à l'image suivante : une frappe rapide
-		// juste après Ctrl + ↓ partait ailleurs (vu en pilotant). La zone est
-		// déjà dans la page à ce moment.
+		zone.addEventListener('paste', (e) => { void this.collerImages(e, e.clipboardData?.files, zone, carte) })
+		zone.addEventListener('drop', (e) => { void this.collerImages(e, e.dataTransfer?.files, zone, carte) })
 		zone.focus()
 		zone.setSelectionRange(zone.value.length, zone.value.length)
 		window.requestAnimationFrame(ajuster)
 	}
 
-	/** Une image collée ou déposée est rangée comme Obsidian le ferait, puis liée dans la carte. */
-	private async collerImages(e: Event, fichiers: FileList | undefined | null, zone: HTMLTextAreaElement, carte: Carte) {
+	private async collerImages(e: Event, fichiers: FileList | undefined | null, zone: HTMLTextAreaElement, _carte: Carte) {
 		const images = Array.from(fichiers ?? []).filter((f) => f.type.startsWith('image/'))
 		if (!images.length || !this.file) return
 		e.preventDefault()
@@ -410,32 +562,26 @@ export class VueBranches extends TextFileView {
 			const fichier = await this.app.vault.createBinary(chemin, await image.arrayBuffer())
 			const lien = this.app.fileManager.generateMarkdownLink(fichier, this.file.path)
 			const debut = zone.selectionStart
-			// L'image va sur sa propre ligne, jamais collée au bout d'une phrase.
 			const avant = zone.value.slice(0, debut)
 			const retour = avant === '' || avant.endsWith('\n') ? '' : '\n'
 			zone.setRangeText(`${retour}!${lien.replace(/^!/, '')}`, debut, zone.selectionEnd, 'end')
 			zone.dispatchEvent(new Event('input'))
 		}
-		new Notice(images.length > 1 ? `${images.length} images ajoutées` : 'Image ajoutée')
+		new Notice(this.plugin.t().noticeImagesAdded(images.length))
 	}
 
 	// ── LE DESSIN ───────────────────────────────────────────────────────────
 
-	/** Après un changement de réglage. */
 	redessiner() {
 		this.rendus.clear()
 		this.dessiner()
 	}
 
-	/**
-	 * @param figee colonne à NE PAS recentrer : celle qu'on vient de cliquer.
-	 * La recentrer ferait glisser la carte sous la souris, et le second clic
-	 * d'un double-clic tomberait sur une autre carte (vu en pilotant).
-	 */
 	private dessiner(figee: number | null = null) {
 		if (!this.ecran) return
+		const t = this.plugin.t()
 		const largeur = this.plugin.reglages.largeurColonne
-		this.contentEl.style.setProperty('--eeb-largeur', `${largeur}px`)
+		this.contentEl.setCssProps({ '--eeb-largeur': `${largeur}px` })
 		this.contentEl.toggleClass('eeb-numeros', this.plugin.reglages.afficherNumeros)
 		this.contentEl.toggleClass('eeb-tactile', this.tactile())
 		this.contentEl.toggleClass('eeb-etroit', this.etroit)
@@ -449,26 +595,21 @@ export class VueBranches extends TextFileView {
 			descendants(actif.carte).forEach((c) => lignee.add(c.id))
 		}
 		const groupeActif = actif?.parent?.id ?? (actif ? 'racine' : null)
+		const matchs = new Set<number>(this.resultatsRecherche)
 
 		this.dessinerFil(actif?.carte ?? null)
 
-		// Vider l'écran remet tous les défilements à zéro : on les note avant,
-		// on les remet après. Sans ça, chaque clic ramenait l'écran à gauche et
-		// le second clic d'un double-clic tombait sur une autre carte.
 		const defilements = this.ecran.findAll('.eeb-colonne').map((c) => c.scrollTop)
 		const gaucheAvant = this.ecran.scrollLeft
 		this.ecran.empty()
-		const vides = this.doc.racines.length === 0
-		if (vides) {
+		if (this.doc.racines.length === 0) {
 			const invite = this.ecran.createDiv({ cls: 'eeb-invite' })
-			invite.setText(this.tactile()
-				? 'Note vide — touchez « Dessous » pour écrire la première carte.'
-				: 'Note vide — Entrée pour écrire la première carte.')
+			invite.setText(this.tactile() ? t.emptyHintTouch : t.emptyHintDesktop)
 			return
 		}
 
 		const reperes: (HTMLElement | null)[] = []
-		colonnes(this.doc).forEach((groupes, i) => {
+		colonnes(this.doc, this.pliees).forEach((groupes, i) => {
 			const col = this.ecran.createDiv({ cls: 'eeb-colonne' })
 			let repere: HTMLElement | null = null
 			for (const groupe of groupes) {
@@ -477,38 +618,32 @@ export class VueBranches extends TextFileView {
 				if (cle === groupeActif) g.addClass('eeb-groupe-actif')
 				if (groupe.parent && (lignee.has(groupe.parent.id) || groupe.parent.id === this.actif)) {
 					g.addClass('eeb-groupe-lignee')
-					// Les filles de la carte active : la colonne se cale sur elles.
 					if (groupe.parent.id === this.actif) repere = repere ?? g
 				}
 				for (const carte of groupe.cartes) {
-					const el = this.dessinerCarte(carte, g, lignee)
+					const el = this.dessinerCarte(carte, g, lignee, matchs)
 					if (carte.id === this.actif || lignee.has(carte.id)) {
 						if (!repere || carte.id === this.actif) repere = el
 					}
 				}
 			}
 			reperes.push(repere)
-			// Après les cartes, pas avant : une colonne vide ne défile pas, et
-			// la position retomberait à zéro — la carte cliquée sauterait.
 			col.scrollTop = defilements[i] ?? 0
 		})
 
 		this.ecran.scrollLeft = gaucheAvant
 
-		// Chaque colonne se cale sur la branche active ; l'écran se cale sur la colonne active.
 		window.requestAnimationFrame(() => {
 			const cols = this.ecran.findAll('.eeb-colonne')
 			reperes.forEach((el, i) => {
 				if (!el || i === figee) return
 				const col = cols[i]
+				if (!col) return
 				const haut = el.offsetTop - col.clientHeight / 2 + Math.min(el.offsetHeight, col.clientHeight) / 2
 				col.scrollTo({ top: haut, behavior: 'smooth' })
 			})
 			const colActive = actif ? cols[actif.profondeur] : null
 			if (colActive && this.etroit) {
-				// Une colonne à la fois : on amène la colonne active au bord gauche,
-				// même après un toucher — sur un téléphone, la carte touchée dans le
-				// bout de colonne qui dépasse doit venir sous les yeux.
 				this.ecran.scrollTo({ left: colActive.offsetLeft, behavior: 'smooth' })
 			} else if (colActive && figee === null) {
 				const gauche = colActive.offsetLeft - this.ecran.clientWidth / 2 + colActive.offsetWidth / 2
@@ -518,26 +653,20 @@ export class VueBranches extends TextFileView {
 	}
 
 	// ── LA BARRE D'OUTILS TACTILE ───────────────────────────────────────────
-	// En bas de la vue, sous le pouce. Des boutons de 48 px (le minimum que
-	// recommandent Apple et Google pour une cible au doigt), une icône ET un
-	// mot : un symbole seul ne se devine pas. Trois états :
-	//   - choisir : créer dessus / dessous / fille, écrire, déplacer, supprimer, annuler ;
-	//   - écrire  : terminé, et enchaîner une carte dessous ou fille sans quitter le clavier ;
-	//   - déplacer : monter, descendre, sortir d'un étage, rentrer sous la sœur, fini.
 
 	private dessinerBarre() {
 		if (!this.barre) return
+		const t = this.plugin.t()
 		this.barre.empty()
 		this.barre.toggle(this.tactile())
 		window.requestAnimationFrame(() => this.caserBarre())
 		if (!this.tactile()) return
+
 		const bouton = (icone: string, mot: string, geste: () => void, actif = true, cls = '') => {
 			const b = this.barre.createEl('button', { cls: `eeb-bouton ${cls}`, attr: { 'aria-label': mot } })
 			setIcon(b.createSpan({ cls: 'eeb-bouton-icone' }), icone)
 			b.createSpan({ cls: 'eeb-bouton-mot', text: mot })
 			b.disabled = !actif
-			// Le bouton ne prend pas le focus : pendant l'écriture, le clavier du
-			// téléphone reste ouvert d'une carte à la suivante.
 			b.addEventListener('pointerdown', (e) => e.preventDefault())
 			b.addEventListener('mousedown', (e) => e.preventDefault())
 			b.addEventListener('click', (e) => {
@@ -550,44 +679,38 @@ export class VueBranches extends TextFileView {
 
 		if (this.edition !== null) {
 			this.barre.dataset.etat = 'ecrire'
-			bouton('check', 'Terminé', () => this.finirEdition(), true, 'eeb-bouton-fort')
-			bouton('arrow-down-to-line', 'Dessous', () => this.creer('dessous'))
-			bouton('corner-down-right', 'Fille', () => this.creer('enfant'))
+			bouton('check', t.touchDone, () => this.finirEdition(), true, 'eeb-bouton-fort')
+			bouton('scissors', t.touchSplit, () => this.scinderCarteActive(), true)
+			bouton('arrow-down-to-line', t.touchBelow, () => this.creer('dessous'))
+			bouton('corner-down-right', t.touchChild, () => this.creer('enfant'))
 			return
 		}
 
 		if (this.modeDeplacer && choisie) {
 			this.barre.dataset.etat = 'deplacer'
 			const { index, freres, parent } = place!
-			bouton('arrow-up', 'Monter', () => this.bouger('haut'), index > 0 || parent !== null)
-			bouton('arrow-down', 'Descendre', () => this.bouger('bas'), index < freres.length - 1 || parent !== null)
-			bouton('arrow-left', 'Sortir', () => this.bouger('gauche'), parent !== null)
-			bouton('arrow-right', 'Rentrer', () => this.bouger('droite'), index > 0)
-			bouton('check', 'Fini', () => { this.modeDeplacer = false; this.dessiner() }, true, 'eeb-bouton-fort')
+			bouton('arrow-up', t.touchUp, () => this.bouger('haut'), index > 0 || parent !== null)
+			bouton('arrow-down', t.touchDown, () => this.bouger('bas'), index < freres.length - 1 || parent !== null)
+			bouton('arrow-left', t.touchOut, () => this.bouger('gauche'), parent !== null)
+			bouton('arrow-right', t.touchIn, () => this.bouger('droite'), index > 0)
+			bouton('check', t.touchFinish, () => { this.modeDeplacer = false; this.dessiner() }, true, 'eeb-bouton-fort')
 			return
 		}
 
 		this.modeDeplacer = false
 		this.barre.dataset.etat = 'choisir'
-		bouton('arrow-up-to-line', 'Dessus', () => this.creer('dessus'), choisie)
-		bouton('arrow-down-to-line', 'Dessous', () => this.creer('dessous'))
-		bouton('corner-down-right', 'Fille', () => this.creer('enfant'), choisie)
-		bouton('pencil', 'Écrire', () => this.actif !== null && this.editer(this.actif, false), choisie, 'eeb-bouton-fort')
-		bouton('move', 'Déplacer', () => { this.modeDeplacer = true; this.dessiner() }, choisie)
-		bouton('trash-2', 'Suppr.', () => void this.effacer(), choisie)
-		bouton('undo-2', 'Annuler', () => this.retablir(this.annuler, this.refaire), this.annuler.length > 0)
+		bouton('arrow-up-to-line', t.touchAbove, () => this.creer('dessus'), choisie)
+		bouton('arrow-down-to-line', t.touchBelow, () => this.creer('dessous'))
+		bouton('corner-down-right', t.touchChild, () => this.creer('enfant'), choisie)
+		bouton('pencil', t.touchWrite, () => { if (this.actif !== null) this.editer(this.actif, false) }, choisie, 'eeb-bouton-fort')
+		bouton('move', t.touchMove, () => { this.modeDeplacer = true; this.dessiner() }, choisie)
+		bouton('trash-2', t.touchDelete, () => { void this.effacer() }, choisie)
+		bouton('undo-2', t.touchUndo, () => this.retablir(this.annuler, this.refaire), this.annuler.length > 0)
 	}
 
-	/**
-	 * Sur téléphone, la barre de navigation d'Obsidian (`.mobile-navbar`) FLOTTE
-	 * au-dessus du bas de l'écran, et recouvrait notre barre d'outils (vu en
-	 * émulant un téléphone). On mesure ce qu'elle recouvre et on remonte la
-	 * nôtre d'autant — mesuré à chaque fois, pas figé : elle peut changer de
-	 * taille, ou disparaître quand le clavier s'ouvre.
-	 */
 	private caserBarre() {
 		if (!this.barre) return
-		this.barre.style.marginBottom = ''
+		this.barre.setCssProps({ 'margin-bottom': '' })
 		if (!this.tactile()) return
 		const nav = document.querySelector<HTMLElement>('.mobile-navbar')
 		if (!nav) return
@@ -597,52 +720,107 @@ export class VueBranches extends TextFileView {
 		const v = this.contentEl.getBoundingClientRect()
 		if (n.height === 0 || n.right <= v.left || n.left >= v.right) return
 		const recouvre = v.bottom - n.top
-		if (recouvre > 0) this.barre.style.marginBottom = `${Math.ceil(recouvre) + 6}px`
+		if (recouvre > 0) this.barre.setCssProps({ 'margin-bottom': `${Math.ceil(recouvre) + 6}px` })
 	}
 
 	private dessinerFil(carte: Carte | null) {
 		this.fil.empty()
-		if (!carte) return
-		const chemin = [...ancetres(this.doc, carte.id), carte]
-		chemin.forEach((c, i) => {
-			if (i) this.fil.createSpan({ cls: 'eeb-fil-sep', text: '›' })
-			const titre = c.texte.split('\n')[0].replace(/^#+\s*/, '').trim() || '…'
-			const lien = this.fil.createSpan({ cls: 'eeb-fil-etape', text: titre.length > 40 ? titre.slice(0, 39) + '…' : titre })
-			lien.addEventListener('click', () => {
-				this.finirEdition()
-				this.actif = c.id
-				this.dessiner()
+		const t = this.plugin.t()
+		const gauche = this.fil.createDiv({ cls: 'eeb-fil-chemin' })
+		if (carte) {
+			const chemin = [...ancetres(this.doc, carte.id), carte]
+			chemin.forEach((c, i) => {
+				if (i) gauche.createSpan({ cls: 'eeb-fil-sep', text: '›' })
+				const titre = c.texte.split('\n')[0].replace(/^#+\s*/, '').trim() || '…'
+				const lien = gauche.createSpan({ cls: 'eeb-fil-etape', text: titre.length > 36 ? titre.slice(0, 35) + '…' : titre })
+				lien.addEventListener('click', () => {
+					this.finirEdition()
+					this.actif = c.id
+					this.dessiner()
+				})
 			})
-		})
+		}
+
+		if (this.plugin.reglages.afficherCompteurMots) {
+			const toutes = aplatir(this.doc.racines)
+			const totalMots = toutes.reduce((s, c) => s + compterMots(c.texte), 0)
+			const motsCarte = carte ? compterMots(carte.texte) : 0
+			const motsBranche = carte
+				? [carte, ...descendants(carte)].reduce((s, c) => s + compterMots(c.texte), 0)
+				: 0
+			const stats = this.fil.createDiv({ cls: 'eeb-stats' })
+			if (carte) {
+				stats.createSpan({ text: t.wordsCard(motsCarte) })
+				stats.createSpan({ cls: 'eeb-stats-sep', text: '·' })
+				stats.createSpan({ text: t.wordsBranch(motsBranche) })
+				stats.createSpan({ cls: 'eeb-stats-sep', text: '·' })
+			}
+			stats.createSpan({ text: t.wordsTotal(totalMots) })
+		}
 	}
 
-	private dessinerCarte(carte: Carte, groupe: HTMLElement, lignee: Set<number>): HTMLElement {
+	private dessinerCarte(carte: Carte, groupe: HTMLElement, lignee: Set<number>, matchs: Set<number>): HTMLElement {
+		const t = this.plugin.t()
 		const el = groupe.createDiv({ cls: 'eeb-carte' })
 		el.dataset.id = String(carte.id)
-		if (carte.id === this.actif) el.addClass('eeb-active')
+		const estActive = carte.id === this.actif
+		const estPliee = this.pliees.has(carte.id)
+		const nbDesc = descendants(carte).length
+
+		if (estActive) el.addClass('eeb-active')
 		else if (lignee.has(carte.id)) el.addClass('eeb-lignee')
 		if (carte.enfants.length) el.addClass('eeb-a-des-filles')
+		if (estPliee) el.addClass('eeb-pliee')
+		if (matchs.has(carte.id)) el.addClass('eeb-match')
 
 		if (carte.id === this.edition) {
 			el.addClass('eeb-en-edition')
 			this.zoneDeTexte(carte, el)
 		} else {
 			el.appendChild(this.rendu(carte))
-			// Au doigt, glisser une carte se confondrait avec faire défiler : on
-			// déplace par la barre d'outils.
 			el.draggable = !this.tactile()
 		}
 		el.createDiv({ cls: 'eeb-numero', text: carte.numero })
 
+		// Pastille de pliage / dépliage pour les cartes avec filles
+		if (nbDesc > 0 && carte.id !== this.edition) {
+			const pli = el.createEl('button', {
+				cls: `eeb-pli-btn${estPliee ? ' is-collapsed' : ''}`,
+				text: estPliee ? `+${nbDesc}` : '−',
+				attr: { 'aria-label': estPliee ? t.expandTooltip(nbDesc) : t.collapseTooltip(nbDesc), title: estPliee ? t.expandTooltip(nbDesc) : t.collapseTooltip(nbDesc) },
+			})
+			pli.addEventListener('click', (e) => {
+				e.stopPropagation()
+				this.basculerPliage(carte.id)
+			})
+		}
+
+		// Boutons discrets "+" sur ordinateur (dessous / fille)
+		if (!this.tactile() && carte.id !== this.edition) {
+			const addBelow = el.createEl('button', {
+				cls: 'eeb-quick-add eeb-quick-below',
+				text: '+',
+				attr: { 'aria-label': t.addBelowTooltip, title: t.addBelowTooltip },
+			})
+			addBelow.addEventListener('click', (e) => {
+				e.stopPropagation()
+				this.creer('dessous', carte.id)
+			})
+			const addChild = el.createEl('button', {
+				cls: 'eeb-quick-add eeb-quick-child',
+				text: '+',
+				attr: { 'aria-label': t.addChildTooltip, title: t.addChildTooltip },
+			})
+			addChild.addEventListener('click', (e) => {
+				e.stopPropagation()
+				this.creer('enfant', carte.id)
+			})
+		}
+
 		el.addEventListener('click', (e) => {
 			if (carte.id === this.edition) return
-			// Un lien cliqué dans la carte s'ouvre ; il ne sélectionne pas.
-			if ((e.target as HTMLElement).closest('a')) return
-			// Le double-clic se reconnaît ici, par carte : l'écran est redessiné
-			// entre les deux clics, l'événement natif ne retrouverait pas sa cible.
+			if ((e.target as HTMLElement).closest('a, button')) return
 			const maintenant = Date.now()
-			// Au doigt, le double-toucher est peu fiable : toucher la carte DÉJÀ
-			// active ouvre l'écriture. Le premier toucher ne fait que choisir.
 			if (this.tactile() && carte.id === this.actif && !this.modeDeplacer) {
 				this.editer(carte.id)
 				return
@@ -667,14 +845,10 @@ export class VueBranches extends TextFileView {
 		if (deja && deja.texte === carte.texte) return deja.el
 		const el = createDiv({ cls: 'eeb-contenu markdown-rendered' })
 		if (carte.texte.trim() === '') el.createSpan({ cls: 'eeb-vide', text: '…' })
-		else MarkdownRenderer.render(this.app, carte.texte, el, this.file?.path ?? '', this)
+		else void MarkdownRenderer.render(this.app, carte.texte, el, this.file?.path ?? '', this)
 		this.rendus.set(carte.id, { texte: carte.texte, el })
 		return el
 	}
-
-	// ── GLISSER-DÉPOSER ─────────────────────────────────────────────────────
-	// Sur la moitié haute de la cible : avant elle. Moitié basse : après.
-	// Sur son quart droit : dedans, comme une fille.
 
 	private glisserDeposer(el: HTMLElement, carte: Carte) {
 		const zoneDe = (e: DragEvent): Depot => {
@@ -706,7 +880,10 @@ export class VueBranches extends TextFileView {
 	}
 }
 
-export function estNoteEnBranches(app: { metadataCache: { getFileCache(f: TFile): any } }, file: TFile | null): boolean {
+export function estNoteEnBranches(
+	app: { metadataCache: { getFileCache(f: TFile): CachedMetadata | null } },
+	file: TFile | null,
+): boolean {
 	if (!file || file.extension !== 'md') return false
 	return app.metadataCache.getFileCache(file)?.frontmatter?.['branch-writing'] === true
 }

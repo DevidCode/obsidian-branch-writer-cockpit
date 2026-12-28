@@ -1,13 +1,5 @@
-// MASQUER LES MARQUEURS DANS L'ÉDITEUR — l'amélioration sur Branch Writing.
-//
-// Dans sa démonstration, les `<!--section: 1.2-->` restent visibles entre
-// chaque paragraphe tant qu'on n'est pas en mode lecture. Ici, en mode source
-// comme en aperçu en direct, chaque marqueur est remplacé à l'AFFICHAGE par une
-// petite pastille discrète. Le fichier, lui, n'est pas touché.
-//
-// La pastille est « atomique » : le curseur la saute d'un bloc, on ne peut pas
-// l'abîmer en tapant dedans par mégarde. Pour la modifier à la main, il suffit
-// de couper le masquage dans les réglages.
+// MASQUER LES MARQUEURS DANS L'ÉDITEUR — pastille discrète « § 1.2 ».
+// Utilise createSpan() d'Obsidian (conformité obsidianmd/prefer-create-el).
 
 import { RangeSetBuilder } from '@codemirror/state'
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view'
@@ -17,11 +9,11 @@ class Pastille extends WidgetType {
 	constructor(private numero: string) { super() }
 	eq(autre: Pastille) { return autre.numero === this.numero }
 	toDOM() {
-		const el = document.createElement('span')
-		el.className = 'eeb-pastille'
-		el.textContent = `§ ${this.numero}`
-		el.setAttribute('aria-label', `Carte ${this.numero}`)
-		return el
+		return createSpan({
+			cls: 'eeb-pastille',
+			text: `§ ${this.numero}`,
+			attr: { 'aria-label': `Section ${this.numero}` },
+		})
 	}
 	ignoreEvent() { return false }
 }

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { analyser, serialiser } from '../.epreuves/format.mjs'
 import {
 	ajouter, supprimer, deplacer, deposer, fusionnerDessous, colonnes, voisine, ancetres, trouver,
+	scinder, rechercher,
 } from '../.epreuves/arbre.mjs'
 
 const SOURCE = `<!--section: 1-->
@@ -113,4 +114,24 @@ test('colonnes, navigation et lignée', () => {
 	assert.equal(trouver(doc, voisine(doc, parTexte(doc, 'A2'), 'droite')).carte.texte, 'A2a')
 	assert.equal(voisine(doc, parTexte(doc, 'B1'), 'bas'), null)
 	assert.deepEqual(ancetres(doc, parTexte(doc, 'A2a')).map((c) => c.texte), ['A', 'A2'])
+})
+
+test('scinder coupe une carte au curseur en deux sœurs', () => {
+	const doc = analyser('<!--section: 1-->\nPremière idée.\n\nDeuxième idée.\n')
+	const id1 = doc.racines[0].id
+	const id2 = scinder(doc, id1, 'Première idée.'.length)
+	assert.ok(id2 !== null)
+	assert.equal(doc.racines.length, 2)
+	assert.equal(doc.racines[0].texte, 'Première idée.')
+	assert.equal(doc.racines[1].texte, 'Deuxième idée.')
+})
+
+test('rechercher et pliage de branche filtrent les colonnes', () => {
+	const doc = analyser(SOURCE)
+	const a2 = parTexte(doc, 'A2')
+	const pliees = new Set([a2])
+	assert.equal(colonnes(doc, pliees).length, 2)
+	assert.equal(voisine(doc, a2, 'droite', pliees), null)
+	const hits = rechercher(doc, 'a2')
+	assert.equal(hits.length, 2)
 })

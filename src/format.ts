@@ -6,13 +6,9 @@
 //     Le texte de la carte, sur autant de lignes qu'on veut.
 //
 // Le numéro dit la place dans l'arbre : `1.2` est la deuxième fille de `1`.
-// C'est le format de Lineage, repris tel quel par Branch Writing : une note
-// écrite par l'un s'ouvre dans l'autre.
-//
-// ⛔ La règle qui tient tout le reste : une note lue puis réécrite SANS
-// modification ressort identique, octet pour octet. Chaque carte garde donc la
-// ligne exacte de son marqueur et les blancs qui entourent son texte ; on ne
-// fabrique un marqueur neuf que si le numéro a changé.
+// Format 100 % compatible Lineage / Branch Writing, et lecture/écriture sans
+// perte octet pour octet. Les marqueurs écrits à l'intérieur d'un bloc de code
+// clôturé (``` ou ~~~) sont ignorés.
 
 export interface Carte {
 	id: number
@@ -38,6 +34,7 @@ export interface Document {
 
 const MARQUEUR = /^[ \t]*<!--\s*section:\s*(\d+(?:\.\d+)*)[\w\s]*-->[ \t]*\r?\n?$/
 const ENTETE_YAML = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/
+const CLOTURE_CODE = /^[ \t]*(```|~~~)/
 
 let prochainId = 1
 export const nouvelId = () => prochainId++
@@ -65,14 +62,45 @@ export function estMarqueur(ligne: string): string | null {
 	return m ? m[1] : null
 }
 
+/** Met à jour l'état de clôture de code (``` ou ~~~). */
+function basculerCloture(ligne: string, cloture: string | null): string | null {
+	const m = CLOTURE_CODE.exec(ligne)
+	if (!m) return cloture
+	if (cloture === null) return m[1]
+	return m[1] === cloture ? null : cloture
+}
+
 export function aDesMarqueurs(texte: string): boolean {
-	return lignes(texte).some((l) => estMarqueur(l) !== null)
+	let cloture: string | null = null
+	for (const l of lignes(texte)) {
+		const suiv = basculerCloture(l, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			continue
+		}
+		if (cloture === null && estMarqueur(l) !== null) return true
+	}
+	return false
 }
 
 export function analyser(texte: string): Document {
 	const eol = texte.includes('\r\n') ? '\r\n' : '\n'
 	const toutes = lignes(texte)
-	const premier = toutes.findIndex((l) => estMarqueur(l) !== null)
+
+	// Cherche le premier marqueur hors bloc de code.
+	let premier = -1
+	let clotureInit: string | null = null
+	for (let i = 0; i < toutes.length; i++) {
+		const suiv = basculerCloture(toutes[i], clotureInit)
+		if (suiv !== clotureInit) {
+			clotureInit = suiv
+			continue
+		}
+		if (clotureInit === null && estMarqueur(toutes[i]) !== null) {
+			premier = i
+			break
+		}
+	}
 
 	// Pas encore de marqueur : l'en-tête reste à part, le reste devient une seule
 	// carte. Rien ne se perd, rien n'est réinterprété sans qu'on l'ait demandé.
@@ -88,6 +116,7 @@ export function analyser(texte: string): Document {
 	const parNumero = new Map<string, Carte>()
 	let courante: Carte | null = null
 	let contenu: string[] = []
+	let cloture: string | null = null
 
 	const clore = () => {
 		if (!courante) return
@@ -96,7 +125,13 @@ export function analyser(texte: string): Document {
 	}
 
 	for (const ligne of toutes.slice(premier)) {
-		const numero = estMarqueur(ligne)
+		const suiv = basculerCloture(ligne, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			contenu.push(ligne)
+			continue
+		}
+		const numero = cloture === null ? estMarqueur(ligne) : null
 		if (numero === null) {
 			contenu.push(ligne)
 			continue
@@ -151,9 +186,6 @@ export function serialiser(doc: Document): string {
 
 	let resultat = doc.entete
 	for (let i = 0; i < sorties.length; i++) {
-		// Un marqueur doit commencer une ligne : si le morceau d'avant ne finit
-		// pas par un retour (dernière carte d'origine, ou en-tête sans retour),
-		// on en ajoute un. C'est la seule retouche que l'écriture se permet.
 		if (i % 2 === 0 && resultat !== '' && !resultat.endsWith('\n')) resultat += eol
 		resultat += sorties[i]
 	}
@@ -161,12 +193,8 @@ export function serialiser(doc: Document): string {
 }
 
 /**
- * La note a changé ailleurs (l'autre volet, la synchronisation) pendant qu'on
- * écrivait dans une carte. On garde le changement extérieur ET la frappe en
- * cours : la carte est retrouvée par son numéro dans la nouvelle version, et
- * reçoit le texte tapé — à condition que personne d'autre n'y ait touché.
- * Rend la carte recousue, ou null en cas de conflit (carte disparue, ou
- * modifiée des deux côtés) : c'est alors à l'appelant de sauver la frappe.
+ * La note a changé ailleurs pendant qu'on écrivait dans une carte.
+ * Garde le changement extérieur ET la frappe en cours si pas de conflit.
  */
 export function reprendreEdition(nouveau: Document, numero: string, texteAvant: string, texteEnCours: string): Carte | null {
 	numeroter(nouveau)
@@ -186,29 +214,40 @@ export function textePropre(doc: Document): string {
 		.join('\n\n')
 }
 
+/** Compte les mots d'un extrait Markdown (ignore la ponctuation isolée). */
+export function compterMots(texte: string): number {
+	const nettoye = texte
+		.replace(/<!--[\s\S]*?-->/g, ' ')
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+		.replace(/[#*_~`>|[\]()]/g, ' ')
+		.trim()
+	if (!nettoye) return 0
+	return nettoye.split(/\s+/).filter((w) => /[A-Za-z0-9À-ÖØ-öø-ÿ]/.test(w)).length
+}
+
 // ── CONVERTIR UNE NOTE ORDINAIRE ────────────────────────────────────────────
-// Les titres donnent l'arbre, les paragraphes deviennent les filles du titre
-// qui les précède — exactement la forme de la démonstration de Branch Writing
-// (« ### Method » puis ses phrases). Un bloc de code n'est jamais coupé, même
-// s'il contient des lignes vides.
 
 export function convertir(corps: string): Carte[] {
 	const blocs: string[] = []
 	let courant: string[] = []
-	let dansCode = false
+	let cloture: string | null = null
 	const pousser = () => {
 		const t = courant.join('').replace(/\s+$/, '')
 		if (t.trim() !== '') blocs.push(t)
 		courant = []
 	}
 	for (const ligne of lignes(corps)) {
-		if (/^\s*(```|~~~)/.test(ligne)) dansCode = !dansCode
-		if (!dansCode && ligne.trim() === '') {
+		const suiv = basculerCloture(ligne, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			courant.push(ligne)
+			continue
+		}
+		if (cloture === null && ligne.trim() === '') {
 			pousser()
 			continue
 		}
-		// Un titre forme toujours sa propre carte, même collé à son paragraphe.
-		if (!dansCode && /^#{1,6}\s/.test(ligne)) {
+		if (cloture === null && /^#{1,6}\s/.test(ligne)) {
 			pousser()
 			courant.push(ligne)
 			pousser()
@@ -233,15 +272,24 @@ export function convertir(corps: string): Carte[] {
 			;(pile.length ? pile[pile.length - 1].carte.enfants : racines).push(carte)
 		}
 	}
-	// La dernière carte finit le fichier : un seul retour, pas une ligne vide.
 	const toutes = aplatir(racines)
 	if (toutes.length) toutes[toutes.length - 1].apres = '\n'
 	return racines
 }
 
-/** Retire les marqueurs : la note redevient une note ordinaire, texte intact. */
+/** Retire les marqueurs (hors blocs de code) : la note redevient une note ordinaire. */
 export function retirerMarqueurs(texte: string): string {
-	return lignes(texte)
-		.filter((l) => estMarqueur(l) === null)
-		.join('')
+	const out: string[] = []
+	let cloture: string | null = null
+	for (const l of lignes(texte)) {
+		const suiv = basculerCloture(l, cloture)
+		if (suiv !== cloture) {
+			cloture = suiv
+			out.push(l)
+			continue
+		}
+		if (cloture === null && estMarqueur(l) !== null) continue
+		out.push(l)
+	}
+	return out.join('')
 }

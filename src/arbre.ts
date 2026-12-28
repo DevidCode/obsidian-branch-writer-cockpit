@@ -1,10 +1,10 @@
-// LES GESTES SUR L'ARBRE — créer, déplacer, supprimer, naviguer.
+// LES GESTES SUR L'ARBRE — créer, scinder, déplacer, supprimer, rechercher, plier, naviguer.
 //
 // Tout se joue sur le document en mémoire ; l'écran et le fichier ne font que
 // le refléter. Aucune fonction ici ne connaît Obsidian : elles s'éprouvent
 // toutes seules (test/arbre.test.mjs).
 
-import { Carte, Document, carteNeuve } from './format'
+import { Carte, Document, aplatir, carteNeuve } from './format'
 
 export interface Place {
 	carte: Carte
@@ -46,7 +46,7 @@ function contient(carte: Carte, id: number): boolean {
 	return carte.id === id || carte.enfants.some((e) => contient(e, id))
 }
 
-// ── CRÉER ───────────────────────────────────────────────────────────────────
+// ── CRÉER & SCINDER ─────────────────────────────────────────────────────────
 
 export type OuCreer = 'dessous' | 'dessus' | 'enfant'
 
@@ -65,6 +65,26 @@ export function ajouter(doc: Document, id: number | null, ou: OuCreer): number {
 	return neuve.id
 }
 
+/**
+ * Scinde la carte à la position de curseur `pos` en deux cartes sœurs.
+ * La partie avant reste dans la carte d'origine, la partie après devient la
+ * nouvelle carte juste dessous. Rend l'identifiant de la nouvelle carte (ou null).
+ */
+export function scinder(doc: Document, id: number, pos: number): number | null {
+	const place = trouver(doc, id)
+	if (!place) return null
+	const texte = place.carte.texte
+	const coupe = Math.max(0, Math.min(pos, texte.length))
+	const avant = texte.slice(0, coupe).replace(/[ \t]+$/gm, '').replace(/\s+$/, '')
+	const apres = texte.slice(coupe).replace(/^\s+/, '')
+	if (!avant && !apres) return null
+	place.carte.texte = avant
+	const neuve = carteNeuve(apres)
+	neuve.apres = doc.eol + doc.eol
+	place.freres.splice(place.index + 1, 0, neuve)
+	return neuve.id
+}
+
 // ── SUPPRIMER ───────────────────────────────────────────────────────────────
 
 /** Supprime la carte ET sa branche. Rend la carte où poser la sélection ensuite. */
@@ -80,15 +100,6 @@ export function supprimer(doc: Document, id: number): number | null {
 
 export type Sens = 'haut' | 'bas' | 'gauche' | 'droite'
 
-/**
- * Déplace la carte avec toute sa branche.
- * - haut/bas : échange avec la sœur. Au bord du groupe, elle passe dans le
- *   groupe voisin (la fin du groupe d'au-dessus, le début de celui d'en
- *   dessous) — comme dans Gingko, on traverse la colonne d'un seul geste.
- * - gauche : devient la sœur qui suit son parent.
- * - droite : devient la dernière fille de la sœur d'au-dessus.
- * Rend faux quand le geste est impossible (déjà tout en haut, etc.).
- */
 export function deplacer(doc: Document, id: number, sens: Sens): boolean {
 	const place = trouver(doc, id)
 	if (!place) return false
@@ -102,7 +113,6 @@ export function deplacer(doc: Document, id: number, sens: Sens): boolean {
 			freres.splice(cible, 0, carte)
 			return true
 		}
-		// Au bord : chercher le groupe voisin, c.-à-d. les filles de la tante.
 		if (!parent) return false
 		const placeParent = trouver(doc, parent.id)!
 		const tante = placeParent.freres[placeParent.index + pas]
@@ -121,7 +131,6 @@ export function deplacer(doc: Document, id: number, sens: Sens): boolean {
 		return true
 	}
 
-	// droite
 	const soeur = freres[index - 1]
 	if (!soeur) return false
 	freres.splice(index, 1)
@@ -135,7 +144,6 @@ export type Depot = 'avant' | 'apres' | 'enfant'
 export function deposer(doc: Document, id: number, cibleId: number, ou: Depot): boolean {
 	const place = trouver(doc, id)
 	if (!place || id === cibleId) return false
-	// On ne dépose pas une branche dans elle-même : elle disparaîtrait de l'arbre.
 	if (contient(place.carte, cibleId)) return false
 	place.freres.splice(place.index, 1)
 	const cible = trouver(doc, cibleId)!
@@ -158,6 +166,17 @@ export function fusionnerDessous(doc: Document, id: number): boolean {
 	return true
 }
 
+// ── RECHERCHER ──────────────────────────────────────────────────────────────
+
+/** Retourne les identifiants des cartes dont le texte contient la requête (insensible à la casse). */
+export function rechercher(doc: Document, requete: string): number[] {
+	const q = requete.trim().toLowerCase()
+	if (!q) return []
+	return aplatir(doc.racines)
+		.filter((c) => c.texte.toLowerCase().includes(q) || c.numero.toLowerCase().includes(q))
+		.map((c) => c.id)
+}
+
 // ── LES COLONNES À L'ÉCRAN ──────────────────────────────────────────────────
 
 export interface Groupe {
@@ -167,16 +186,16 @@ export interface Groupe {
 
 /**
  * Colonne 1 : les racines. Colonne n+1 : les filles de chaque carte de la
- * colonne n, un groupe par mère, dans l'ordre de lecture.
+ * colonne n (sauf celles présentes dans `pliees`), un groupe par mère.
  */
-export function colonnes(doc: Document): Groupe[][] {
+export function colonnes(doc: Document, pliees?: ReadonlySet<number>): Groupe[][] {
 	const resultat: Groupe[][] = []
 	let courante: Groupe[] = doc.racines.length ? [{ parent: null, cartes: doc.racines }] : []
 	while (courante.length) {
 		resultat.push(courante)
 		courante = courante
 			.flatMap((g) => g.cartes)
-			.filter((c) => c.enfants.length)
+			.filter((c) => c.enfants.length > 0 && !(pliees && pliees.has(c.id)))
 			.map((c) => ({ parent: c, cartes: c.enfants }))
 	}
 	return resultat
@@ -184,13 +203,18 @@ export function colonnes(doc: Document): Groupe[][] {
 
 // ── NAVIGUER ────────────────────────────────────────────────────────────────
 
-/** Haut/bas parcourent toute la colonne, d'un groupe à l'autre. */
-export function voisine(doc: Document, id: number, sens: Sens): number | null {
+/** Haut/bas parcourent toute la colonne visible, d'un groupe à l'autre. */
+export function voisine(doc: Document, id: number, sens: Sens, pliees?: ReadonlySet<number>): number | null {
 	const place = trouver(doc, id)
 	if (!place) return null
 	if (sens === 'gauche') return place.parent?.id ?? null
-	if (sens === 'droite') return place.carte.enfants[0]?.id ?? null
-	const colonne = colonnes(doc)[place.profondeur].flatMap((g) => g.cartes)
+	if (sens === 'droite') {
+		if (pliees && pliees.has(id)) return null
+		return place.carte.enfants[0]?.id ?? null
+	}
+	const cols = colonnes(doc, pliees)
+	const colonne = cols[place.profondeur]?.flatMap((g) => g.cartes) ?? []
 	const i = colonne.findIndex((c) => c.id === id)
+	if (i === -1) return null
 	return colonne[i + (sens === 'haut' ? -1 : 1)]?.id ?? null
 }

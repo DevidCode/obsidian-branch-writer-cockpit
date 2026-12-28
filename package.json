@@ -1,7 +1,7 @@
 {
-	"name": "obsidian-ecrire-en-branches",
-	"version": "0.2.0",
-	"description": "Write in small cards laid out in columns, inside an ordinary Markdown note.",
+	"name": "branch-writer-cockpit",
+	"version": "1.0.0",
+	"description": "Write and outline in branching cards laid out in columns inside an ordinary Markdown note (Lineage-compatible).",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
