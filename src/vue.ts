@@ -5,7 +5,7 @@
 // branche, compteur de mots, boutons discrets + sur bureau et barre tactile 48 px.
 
 import {
-	CachedMetadata, MarkdownRenderer, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, moment, setIcon,
+	CachedMetadata, MarkdownRenderer, Notice, Platform, Scope, TextFileView, TFile, WorkspaceLeaf, setIcon,
 } from 'obsidian'
 import { confirmer } from './confirmer'
 import {
@@ -555,9 +555,12 @@ export class VueBranches extends TextFileView {
 		e.preventDefault()
 		for (const image of images) {
 			const ext = image.name.split('.').pop() || image.type.split('/')[1] || 'png'
+			const d = new Date()
+			const pad = (n: number) => String(n).padStart(2, '0')
+			const horodatage = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 			const nom = image.name && image.name !== 'image.png'
 				? image.name
-				: `Pasted image ${moment().format('YYYYMMDDHHmmss')}.${ext}`
+				: `Pasted image ${horodatage}.${ext}`
 			const chemin = await this.app.fileManager.getAvailablePathForAttachment(nom, this.file.path)
 			const fichier = await this.app.vault.createBinary(chemin, await image.arrayBuffer())
 			const lien = this.app.fileManager.generateMarkdownLink(fichier, this.file.path)
@@ -686,9 +689,9 @@ export class VueBranches extends TextFileView {
 			return
 		}
 
-		if (this.modeDeplacer && choisie) {
+		if (this.modeDeplacer && place) {
 			this.barre.dataset.etat = 'deplacer'
-			const { index, freres, parent } = place!
+			const { index, freres, parent } = place
 			bouton('arrow-up', t.touchUp, () => this.bouger('haut'), index > 0 || parent !== null)
 			bouton('arrow-down', t.touchDown, () => this.bouger('bas'), index < freres.length - 1 || parent !== null)
 			bouton('arrow-left', t.touchOut, () => this.bouger('gauche'), parent !== null)
@@ -710,7 +713,7 @@ export class VueBranches extends TextFileView {
 
 	private caserBarre() {
 		if (!this.barre) return
-		this.barre.setCssProps({ 'margin-bottom': '' })
+		this.barre.setCssProps({ '--eeb-barre-marge': '0px' })
 		if (!this.tactile()) return
 		const nav = document.querySelector<HTMLElement>('.mobile-navbar')
 		if (!nav) return
@@ -720,7 +723,7 @@ export class VueBranches extends TextFileView {
 		const v = this.contentEl.getBoundingClientRect()
 		if (n.height === 0 || n.right <= v.left || n.left >= v.right) return
 		const recouvre = v.bottom - n.top
-		if (recouvre > 0) this.barre.setCssProps({ 'margin-bottom': `${Math.ceil(recouvre) + 6}px` })
+		if (recouvre > 0) this.barre.setCssProps({ '--eeb-barre-marge': `${Math.ceil(recouvre) + 6}px` })
 	}
 
 	private dessinerFil(carte: Carte | null) {

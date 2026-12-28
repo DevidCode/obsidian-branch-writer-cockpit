@@ -53,7 +53,8 @@ export default class BranchWriterCockpit extends Plugin {
 	}
 
 	async onload() {
-		this.reglages = { ...DEFAUT, ...(await this.loadData()) }
+		const charge = (await this.loadData()) as Partial<Reglages> | null
+		this.reglages = { ...DEFAUT, ...(charge ?? {}) }
 		this.registerView(TYPE_VUE, (leaf) => new VueBranches(leaf, this))
 		this.addSettingTab(new OngletReglages(this.app, this))
 
@@ -404,7 +405,7 @@ class OngletReglages extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName(t.setColWidthName)
 			.setDesc(t.setColWidthDesc)
-			.addSlider((s) => s.setLimits(220, 600, 20).setValue(r.largeurColonne).setDynamicTooltip()
+			.addSlider((s) => s.setLimits(220, 600, 20).setValue(r.largeurColonne)
 				.onChange(async (v) => { r.largeurColonne = v; await this.plugin.sauver() }))
 
 		new Setting(containerEl)
@@ -447,11 +448,11 @@ class OngletReglages extends PluginSettingTab {
 			.addToggle((tog) => tog.setValue(r.showReleaseNotes)
 				.onChange(async (v) => { r.showReleaseNotes = v; await this.plugin.sauver() }))
 
-		containerEl.createEl('h3', { text: t.setShortcutsHeading })
+		new Setting(containerEl).setName(t.setShortcutsHeading).setHeading()
 		const liste = containerEl.createEl('ul')
 		for (const ligne of t.setShortcutsList) liste.createEl('li', { text: ligne })
 
-		containerEl.createEl('h3', { text: t.setTouchHeading })
+		new Setting(containerEl).setName(t.setTouchHeading).setHeading()
 		const doigt = containerEl.createEl('ul')
 		for (const ligne of t.setTouchList) doigt.createEl('li', { text: ligne })
 	}
