@@ -8,6 +8,8 @@ Lightweight, local-first, bilingual (**English / French**), and built from the g
 
 ![Branch Writer Cockpit: 3-column card tree with live Markdown split view and discrete § section chips](docs/demo-branch-writer-cockpit.png)
 
+**Full HD video walkthrough (1 min 35 s):** [Watch on YouTube (English)](https://youtu.be/V-ptz1Z3Vgw) · [Regarder sur YouTube (Français)](https://youtu.be/RhZMLAKCsxM)
+
 ## Why Branch Writer Cockpit?
 
 We rarely think in linear paragraphs. Ideas branch out, split, and move around as we draft. Writing in columns lets you **see your whole structure while writing** and drag an entire branch — with all its nested cards — without cut-and-paste.
@@ -81,6 +83,8 @@ Available via **Obsidian -> Settings -> Community plugins -> Browse -> Branch Wr
 Écrivez, structurez et réorganisez vos idées en **cartes disposées en colonnes**, directement dans une **note Markdown ordinaire compatible Lineage / Gingko**.
 
 Léger, 100 % local, bilingue (**Français / Anglais**), pensé autant pour l'**ordinateur** que pour le **téléphone et la tablette**.
+
+**Vidéo de démonstration Full HD (1 min 20 s) :** [Regarder sur YouTube (Français)](https://youtu.be/RhZMLAKCsxM) · [Watch on YouTube (English)](https://youtu.be/V-ptz1Z3Vgw)
 
 ## Points forts
 
