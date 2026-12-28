@@ -5,7 +5,7 @@
 
 import { Extension } from '@codemirror/state'
 import {
-	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, WorkspaceLeaf, normalizePath,
+	App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, TFile, TFolder, WorkspaceLeaf, normalizePath,
 } from 'obsidian'
 import {
 	analyser, aDesMarqueurs, convertir, numeroter, retirerMarqueurs, serialiser, texteBranche, textePropre,
@@ -465,7 +465,121 @@ class WhatsNewModal extends Modal {
 class OngletReglages extends PluginSettingTab {
 	constructor(app: App, private plugin: BranchWriterCockpit) { super(app, plugin) }
 
+	getControlValue(key: string): unknown {
+		return this.plugin.reglages[key as keyof Reglages]
+	}
+
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		;(this.plugin.reglages as unknown as Record<string, unknown>)[key] = value
+		await this.plugin.sauver()
+		if (key === 'langue') this.update()
+	}
+
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const t = this.plugin.t()
+		const toGuideItems = (lines: string[]) => lines.map((ligne) => {
+			const sep = ligne.indexOf(':')
+			if (sep > 0) {
+				return {
+					name: ligne.slice(0, sep).trim(),
+					desc: ligne.slice(sep + 1).trim(),
+					searchable: false,
+				}
+			}
+			return { name: ligne, searchable: false }
+		})
+
+		return [
+			{
+				name: t.setLanguageName,
+				desc: t.setLanguageDesc,
+				control: {
+					type: 'dropdown',
+					key: 'langue',
+					options: {
+						auto: t.setLangAuto,
+						en: 'English',
+						fr: 'Français',
+					},
+				},
+			},
+			{
+				name: t.setColWidthName,
+				desc: t.setColWidthDesc,
+				control: {
+					type: 'slider',
+					key: 'largeurColonne',
+					min: 220,
+					max: 600,
+					step: 20,
+				},
+			},
+			{
+				name: t.setNumbersName,
+				desc: t.setNumbersDesc,
+				control: { type: 'toggle', key: 'afficherNumeros' },
+			},
+			{
+				name: t.setWordCountName,
+				desc: t.setWordCountDesc,
+				control: { type: 'toggle', key: 'afficherCompteurMots' },
+			},
+			{
+				name: t.setHideMarkersName,
+				desc: t.setHideMarkersDesc,
+				control: { type: 'toggle', key: 'masquerMarqueurs' },
+			},
+			{
+				name: t.setAutoOpenName,
+				desc: t.setAutoOpenDesc,
+				control: { type: 'toggle', key: 'ouvertureAuto' },
+			},
+			{
+				name: t.setSyncScrollName,
+				desc: t.setSyncScrollDesc,
+				control: { type: 'toggle', key: 'synchroDefilement' },
+			},
+			{
+				name: t.setStatusTagsName,
+				desc: t.setStatusTagsDesc,
+				control: { type: 'toggle', key: 'badgesStatut' },
+			},
+			{
+				name: t.setTouchName,
+				desc: t.setTouchDesc,
+				control: {
+					type: 'dropdown',
+					key: 'modeTactile',
+					options: {
+						auto: t.setTouchAuto,
+						toujours: t.setTouchAlways,
+						jamais: t.setTouchNever,
+					},
+				},
+			},
+			{
+				name: t.setReleaseNotesName,
+				desc: t.setReleaseNotesDesc,
+				control: { type: 'toggle', key: 'showReleaseNotes' },
+			},
+			{
+				type: 'group',
+				heading: t.setShortcutsHeading,
+				items: toGuideItems(t.setShortcutsList),
+			},
+			{
+				type: 'group',
+				heading: t.setTouchHeading,
+				items: toGuideItems(t.setTouchList),
+			},
+		]
+	}
+
 	display() {
+		this.renderLegacy()
+	}
+
+	private renderLegacy() {
 		const { containerEl } = this
 		containerEl.empty()
 		const r = this.plugin.reglages
@@ -482,7 +596,7 @@ class OngletReglages extends PluginSettingTab {
 				.onChange(async (v) => {
 					r.langue = v as LangSetting
 					await this.plugin.sauver()
-					this.display()
+					this.renderLegacy()
 				}))
 
 		new Setting(containerEl)
