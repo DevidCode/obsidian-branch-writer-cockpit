@@ -1,6 +1,6 @@
 {
 	"name": "branch-writer-cockpit",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "Write and outline in branching cards laid out in columns inside an ordinary Markdown note (Lineage-compatible).",
 	"main": "main.js",
 	"scripts": {

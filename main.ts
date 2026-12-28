@@ -401,6 +401,34 @@ class WhatsNewModal extends Modal {
 		contentEl.addClass('eeb-whatsnew-modal')
 		contentEl.createEl('h2', { text: t.whatsNewTitle(ver) })
 
+		const isFr = this.plugin.resolvedLang() === 'fr'
+		const support = contentEl.createDiv({ cls: 'eeb-whatsnew-support' })
+		support.createEl('p', {
+			cls: 'eeb-whatsnew-support-text',
+			text: isFr
+				? 'Ce plugin est gratuit et open source. S\'il vous fait gagner du temps, vous pouvez soutenir son développement :'
+				: 'This plugin is free and open source. If it saves you time, you can support development:',
+		})
+		const actions = support.createDiv({ cls: 'eeb-whatsnew-support-actions' })
+		actions.createEl('a', {
+			text: t.whatsNewSupport,
+			cls: 'eeb-whatsnew-kofi-btn',
+			href: 'https://ko-fi.com/devidcode',
+			attr: { target: '_blank', rel: 'noopener noreferrer' },
+		})
+		actions.createEl('a', {
+			text: 'YouTube @DevidCode',
+			cls: 'eeb-whatsnew-secondary-link',
+			href: 'https://www.youtube.com/@DevidCode',
+			attr: { target: '_blank', rel: 'noopener noreferrer' },
+		})
+		actions.createEl('a', {
+			text: t.whatsNewFeedback,
+			cls: 'eeb-whatsnew-secondary-link',
+			href: 'https://github.com/DevidCode/obsidian-branch-writer-cockpit/issues',
+			attr: { target: '_blank', rel: 'noopener noreferrer' },
+		})
+
 		if (note) {
 			contentEl.createEl('h3', { text: t.whatsNewBenefits })
 			const benUl = contentEl.createEl('ul')
@@ -425,18 +453,6 @@ class WhatsNewModal extends Modal {
 				}))
 
 		const footer = contentEl.createDiv({ cls: 'eeb-whatsnew-footer' })
-		const links = footer.createDiv({ cls: 'eeb-whatsnew-links' })
-		links.createEl('a', {
-			text: t.whatsNewFeedback,
-			href: 'https://github.com/DevidCode/obsidian-branch-writer-cockpit/issues',
-			attr: { target: '_blank', rel: 'noopener noreferrer' },
-		})
-		links.createSpan({ text: ' · ' })
-		links.createEl('a', {
-			text: t.whatsNewSupport,
-			href: 'https://ko-fi.com/devidcode',
-			attr: { target: '_blank', rel: 'noopener noreferrer' },
-		})
 		footer.createEl('button', { text: t.whatsNewClose, cls: 'mod-cta' })
 			.addEventListener('click', () => this.close())
 	}

@@ -96,7 +96,7 @@ const NOTES: Record<string, { en: ReleaseNoteContent; fr: ReleaseNoteContent }> 
 }
 
 export function getReleaseNote(version: string, lang: ResolvedLang): ReleaseNoteContent | null {
-	const entry = NOTES[version]
+	const entry = NOTES[version] ?? NOTES['1.1.0']
 	if (!entry) return null
 	return lang === 'fr' ? entry.fr : entry.en
 }
